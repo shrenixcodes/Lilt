@@ -115,7 +115,6 @@ pub fn material(settings: &Settings, env: &Environment) -> (Material, Option<Fal
 }
 
 /// Liquid Glass's tint opacity over dark backdrops at the default transparency.
-#[cfg(test)]
 pub const CLEAR_ALPHA: f32 = 0.30;
 /// Dense enough for legible text over pure white with either glass appearance.
 pub const DENSE_ALPHA: f32 = 0.86;

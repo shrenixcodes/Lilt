@@ -209,11 +209,12 @@ unsafe fn open_image(png_fmt: u32, history: u32) -> Result<CopiedImage, Skip> {
             let _ = GlobalUnlock(memory);
             return Err(Skip::Unavailable);
         }
-        let dib_slice = std::slice::from_raw_parts(data, size);
-        let bmp = dib_to_bmp(dib_slice);
-        let _ = GlobalUnlock(memory);
-
-        let img = image::load_from_memory(&bmp?).map_err(|_| Skip::Unavailable)?;
+        let img = {
+            let dib_slice = std::slice::from_raw_parts(data, size);
+            let bmp = dib_to_bmp(dib_slice);
+            let _ = GlobalUnlock(memory);
+            image::load_from_memory(&bmp?).map_err(|_| Skip::Unavailable)?
+        };
         let full_png = encode_png(&img, super::MAX_IMAGE_BYTES)?;
         let thumbnail_png = if img.width() <= super::THUMBNAIL_MAX_SIDE
             && img.height() <= super::THUMBNAIL_MAX_SIDE

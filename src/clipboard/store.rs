@@ -45,8 +45,9 @@ const MIGRATIONS: &[&str] = &[
     "ALTER TABLE entries ADD COLUMN image BLOB;",
 ];
 
-/// Columns of a [`Summary`]; the text is cut to the preview in SQL.
-const SUMMARY: &str = "id, substr(text, 1, 400), title, description, kind, created_at, updated_at, source, pinned, manual, chars, lines, thumbnail IS NOT NULL, thumbnail";
+/// Lightweight metadata columns of a [`Summary`]; `thumbnail` is fetched separately only
+/// for entries within the returned page.
+const SUMMARY_META: &str = "id, substr(text, 1, 400), title, description, kind, created_at, updated_at, source, pinned, manual, chars, lines, thumbnail IS NOT NULL";
 
 #[derive(Debug)]
 pub enum StoreError {
@@ -109,7 +110,7 @@ impl ClipboardStore {
         conn.busy_timeout(Duration::from_secs(2))?;
         conn.execute_batch(
             "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA cache_size = -256; \
-             PRAGMA temp_store = MEMORY; PRAGMA secure_delete = ON;",
+             PRAGMA temp_store = FILE; PRAGMA secure_delete = ON;",
         )?;
         let store = Self { conn, path };
         store.migrate()?;
@@ -214,40 +215,56 @@ impl ClipboardStore {
     pub fn list(&self, search: &str, filter: Filter, limit: usize) -> Result<Listing> {
         let query = search.trim().to_lowercase();
         let mut listing = Listing::default();
+        if query.is_empty() && filter == Filter::All {
+            listing.matched = self.counts()?.0;
+            let mut statement = self.conn.prepare_cached(&format!(
+                "SELECT {SUMMARY_META}, thumbnail FROM entries ORDER BY pinned DESC, manual DESC, updated_at DESC LIMIT ?1"
+            ))?;
+            let mut rows = statement.query([limit as i64])?;
+            while let Some(row) = rows.next()? {
+                listing.entries.push(summary(row, Some(13))?);
+            }
+            return Ok(listing);
+        }
         if query.is_empty() {
             let mut statement = self.conn.prepare_cached(&format!(
-                "SELECT {SUMMARY} FROM entries ORDER BY pinned DESC, manual DESC, updated_at DESC"
+                "SELECT {SUMMARY_META}, thumbnail FROM entries ORDER BY pinned DESC, manual DESC, updated_at DESC"
             ))?;
             let mut rows = statement.query([])?;
             while let Some(row) = rows.next()? {
-                let summary = summary(row)?;
-                if filter.matches(summary.kind, summary.pinned, summary.manual) {
+                let kind = Kind::from_i64(row.get(4)?);
+                let pinned: bool = row.get(8)?;
+                let manual: bool = row.get(9)?;
+                if filter.matches(kind, pinned, manual) {
                     listing.matched += 1;
                     if listing.entries.len() < limit {
-                        listing.entries.push(summary);
+                        listing.entries.push(summary(row, Some(13))?);
                     }
                 }
             }
             return Ok(listing);
         }
         let mut statement = self.conn.prepare_cached(&format!(
-            "SELECT {SUMMARY}, text FROM entries ORDER BY pinned DESC, manual DESC, updated_at DESC"
+            "SELECT {SUMMARY_META}, text, thumbnail FROM entries ORDER BY pinned DESC, manual DESC, updated_at DESC"
         ))?;
         let mut rows = statement.query([])?;
         while let Some(row) = rows.next()? {
-            let summary = summary(row)?;
-            if !filter.matches(summary.kind, summary.pinned, summary.manual) {
+            let kind = Kind::from_i64(row.get(4)?);
+            let pinned: bool = row.get(8)?;
+            let manual: bool = row.get(9)?;
+            if !filter.matches(kind, pinned, manual) {
                 continue;
             }
-            let text: String = row.get(14)?;
-            let app = summary.source.as_deref().map(super::app_name).unwrap_or_default();
-            let found = [text.as_str(), &summary.title, &summary.description, &app]
-                .iter()
-                .any(|field| field.to_lowercase().contains(&query));
+            let title: String = row.get(2)?;
+            let description: String = row.get(3)?;
+            let source: Option<String> = row.get(7)?;
+            let text: String = row.get(13)?;
+            let app = source.as_deref().map(super::app_name).unwrap_or_default();
+            let found = [&text, &title, &description, &app].iter().any(|field| field.to_lowercase().contains(&query));
             if found {
                 listing.matched += 1;
                 if listing.entries.len() < limit {
-                    listing.entries.push(summary);
+                    listing.entries.push(summary(row, Some(14))?);
                 }
             }
         }
@@ -391,7 +408,7 @@ impl ClipboardStore {
     }
 }
 
-fn summary(row: &rusqlite::Row) -> rusqlite::Result<Summary> {
+fn summary(row: &rusqlite::Row, thumb_col: Option<usize>) -> rusqlite::Result<Summary> {
     let start: String = row.get(1)?;
     Ok(Summary {
         id: row.get(0)?,
@@ -407,7 +424,10 @@ fn summary(row: &rusqlite::Row) -> rusqlite::Result<Summary> {
         chars: row.get::<_, i64>(10)? as usize,
         lines: row.get::<_, i64>(11)? as usize,
         has_thumbnail: row.get(12)?,
-        thumbnail: row.get(13)?,
+        thumbnail: match thumb_col {
+            Some(col) => row.get(col)?,
+            None => None,
+        },
     })
 }
 

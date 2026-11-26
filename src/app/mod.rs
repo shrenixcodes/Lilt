@@ -30,8 +30,9 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     GetCursorPos, GetDesktopWindow, GetForegroundWindow, GetShellWindow, GetWindowRect, PBT_APMPOWERSTATUSCHANGE,
-    PBT_APMRESUMEAUTOMATIC, SPI_SETCLIENTAREAANIMATION, SPI_SETDESKWALLPAPER, SPI_SETWORKAREA, SetForegroundWindow,
-    WM_CLOSE, WM_DISPLAYCHANGE, WM_HOTKEY, WM_POWERBROADCAST, WM_SETTINGCHANGE, WM_TIMECHANGE,
+    PBT_APMRESUMEAUTOMATIC, PostMessageW, SPI_SETCLIENTAREAANIMATION, SPI_SETDESKWALLPAPER, SPI_SETWORKAREA,
+    SetForegroundWindow, WM_CLOSE, WM_COPYDATA, WM_DISPLAYCHANGE, WM_HOTKEY, WM_POWERBROADCAST, WM_SETTINGCHANGE,
+    WM_TIMECHANGE,
 };
 use windows::core::w;
 
@@ -43,7 +44,7 @@ use crate::hotkey;
 use crate::media::{MediaService, MediaState};
 use crate::settings::Settings;
 use crate::system::{SamplingPolicy, SystemMonitor};
-use crate::ui::{AppActions, AppState, Island, SettingsWindow, Theme, Tray};
+use crate::ui::{AppActions, AppState, Island, Theme, Tray};
 use crate::window::{self, Notice, WindowKind, placement};
 
 /// Shell notifications for the app bar registration (full-screen detection).
@@ -64,7 +65,7 @@ pub struct App {
     tray: Tray,
     settings: RefCell<Settings>,
     save_timer: slint::Timer,
-    settings_window: RefCell<Option<SettingsWindow>>,
+    clipboard_usage: RefCell<String>,
     /// Why the configured shortcut could not be registered, shown in the settings window.
     shortcut_problem: RefCell<[Option<String>; 2]>,
     hidden_by_user: Cell<bool>,
@@ -78,6 +79,10 @@ pub struct App {
     weather_timer: slint::Timer,
     h24: Cell<bool>,
     collapse_timer: slint::Timer,
+    envelope_timer: slint::Timer,
+    compact_wide_timer: slint::Timer,
+    tuck_trim_timer: slint::Timer,
+    trim_timer: slint::Timer,
     pointer_inside: Cell<bool>,
     /// Auto-hide: whether the island is revealed right now despite being tucked away.
     auto_hide_revealed: Cell<bool>,
@@ -193,7 +198,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
         tray,
         settings: RefCell::new(settings),
         save_timer: slint::Timer::default(),
-        settings_window: RefCell::new(None),
+        clipboard_usage: RefCell::new(String::new()),
         shortcut_problem: RefCell::new([None, None]),
         hidden_by_user: Cell::new(false),
         fullscreen_active: Cell::new(false),
@@ -205,6 +210,10 @@ pub fn run() -> Result<(), slint::PlatformError> {
         weather_timer: slint::Timer::default(),
         h24: Cell::new(clock::uses_24_hour_clock()),
         collapse_timer: slint::Timer::default(),
+        envelope_timer: slint::Timer::default(),
+        compact_wide_timer: slint::Timer::default(),
+        tuck_trim_timer: slint::Timer::default(),
+        trim_timer: slint::Timer::default(),
         pointer_inside: Cell::new(false),
         auto_hide_revealed: Cell::new(false),
         peek_timer: slint::Timer::default(),
@@ -245,6 +254,8 @@ pub fn run() -> Result<(), slint::PlatformError> {
     App::connect_updates(&app);
     App::refresh_clock(&app);
     App::connect_idle(&app);
+    app.tray.set_light_icon(decode_png_icon(include_bytes!("../../assets/icons/tray-light.png")));
+    app.tray.set_dark_icon(decode_png_icon(include_bytes!("../../assets/icons/tray-dark.png")));
     app.tray.set_light_taskbar(light_taskbar());
 
     // The shell reports full-screen changes only as they happen, so ask once whether one
@@ -254,9 +265,16 @@ pub fn run() -> Result<(), slint::PlatformError> {
     app.tray.show()?;
     let _app_bar = AppBar::register();
     app.media.replace(Some(MediaService::start(|update| post(move |app| App::media_update(app, update)))));
+    app.schedule_trim_working_set(Duration::from_millis(2500));
 
     slint::run_event_loop()?;
     app.island.hide()?;
+    let settings_hwnd = window::settings_control_window();
+    if !settings_hwnd.is_invalid() {
+        unsafe {
+            let _ = PostMessageW(Some(settings_hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
+        }
+    }
     hotkey::unregister(window::control_window(), hotkey::TOGGLE_ID);
     hotkey::unregister(window::control_window(), hotkey::CLIPBOARD_ID);
     if app.save_timer.running() {
@@ -336,6 +354,9 @@ impl App {
             if let Some(app) = weak_launch.upgrade()
                 && app.settings.borrow().launcher.enabled
             {
+                if app.island.global::<AppState>().get_launcher_active() {
+                    App::hold_compact_wide(&app);
+                }
                 app.launcher.toggle(&app.island);
             }
         });
@@ -404,6 +425,10 @@ impl App {
                     Notice::ScaleChanged => {
                         app.island.global::<crate::ui::Theme>().set_scale(app.island.window().scale_factor());
                         app.place();
+                    }
+                    Notice::Resized => {
+                        app.place();
+                        app.sample_glass_now();
                     }
                     // A click elsewhere moved the focus away from the expanded island.
                     Notice::Activated(false)
@@ -480,6 +505,13 @@ impl App {
                 }
             }
             window::WM_APP_ACTIVATE => App::set_hidden_by_user(app, false),
+            WM_COPYDATA => {
+                if let Some(command) = crate::settings_ipc::decode::<crate::settings_ipc::ToMain>(msg, lparam) {
+                    App::handle_settings_ipc(app, command);
+                    return Some(LRESULT(1));
+                }
+                return None;
+            }
             // Sent by the installer and uninstaller to close a running copy gracefully.
             WM_CLOSE => {
                 tracing::info!("received shutdown request on the control window");
@@ -515,11 +547,40 @@ impl App {
         self.island_visible() && !self.island.global::<AppState>().get_tucked()
     }
 
+    pub(super) fn hold_compact_wide(app: &Rc<Self>) {
+        if app.expanded() {
+            return;
+        }
+        let motion = app.island.global::<Theme>().get_motion() > 0.0;
+        let state = app.island.global::<AppState>();
+        if !motion {
+            app.compact_wide_timer.stop();
+            state.set_surface_compact_wide(false);
+            return;
+        }
+        state.set_surface_compact_wide(true);
+        let weak = Rc::downgrade(app);
+        app.compact_wide_timer.start(slint::TimerMode::SingleShot, Duration::from_millis(500), move || {
+            if let Some(app) = weak.upgrade() {
+                app.island.global::<AppState>().set_surface_compact_wide(false);
+            }
+        });
+    }
+
     fn set_expanded(app: &Rc<Self>, expanded: bool) {
         if app.expanded() == expanded {
             return;
         }
         let state = app.island.global::<AppState>();
+        if expanded {
+            app.envelope_timer.stop();
+            app.compact_wide_timer.stop();
+            state.set_surface_compact_wide(false);
+            state.set_surface_expanded(true);
+            app.place();
+        } else {
+            state.set_surface_expanded(true);
+        }
         state.set_expanded(expanded);
         state.set_activity(false);
         app.collapse_timer.stop();
@@ -536,8 +597,26 @@ impl App {
         app.refresh_agenda();
         if !expanded {
             app.reset_clipboard_ui();
+            app.tasks.on_collapse();
+            App::clear_controls_ui(app);
             // The quick-action force only applies while expanded.
             state.set_force_side_panel(false);
+            let delay = Duration::from_millis(if app.island.global::<Theme>().get_motion() > 0.0 { 500 } else { 20 });
+            let weak = Rc::downgrade(app);
+            app.envelope_timer.start(slint::TimerMode::SingleShot, delay, move || {
+                let Some(app) = weak.upgrade() else { return };
+                if app.expanded() {
+                    return;
+                }
+                app.island.global::<AppState>().set_surface_expanded(false);
+                if let Some(native) = window::find(app.island.window()) {
+                    native.clear_backdrop();
+                    native.reset_render_cache();
+                }
+                app.place();
+                app.sample_glass_now();
+                app.schedule_trim_working_set(Duration::from_millis(100));
+            });
         }
         let native = window::find(app.island.window());
         if expanded {
@@ -568,6 +647,9 @@ impl App {
             // Keep a revealed island out while the pointer rests on it.
             app.peek_hide_timer.stop();
         } else {
+            if app.island.global::<AppState>().get_launcher_active() {
+                App::hold_compact_wide(app);
+            }
             app.launcher.on_pointer_left(&app.island);
             if app.expanded() {
                 App::schedule_collapse(app);
@@ -609,6 +691,8 @@ impl App {
         }
         if visible {
             app.place();
+        } else {
+            app.schedule_trim_working_set(Duration::from_millis(250));
         }
         // Under the cursor, auto-hide starts revealed rather than tucking out of reach.
         if app.settings.borrow().general.auto_hide && app.pointer_inside.get() {
@@ -640,8 +724,24 @@ impl App {
                     }
                 });
             }
+            if changed {
+                let delay =
+                    Duration::from_millis(if app.island.global::<Theme>().get_motion() > 0.0 { 480 } else { 20 });
+                let weak = Rc::downgrade(app);
+                app.tuck_trim_timer.start(slint::TimerMode::SingleShot, delay, move || {
+                    let Some(app) = weak.upgrade() else { return };
+                    if app.island.global::<AppState>().get_tucked()
+                        && !app.expanded()
+                        && let Some(native) = window::find(app.island.window())
+                    {
+                        native.release_buffers();
+                        app.schedule_trim_working_set(Duration::from_millis(100));
+                    }
+                });
+            }
         } else {
             app.peek_timer.stop();
+            app.tuck_trim_timer.stop();
         }
         if !governed {
             app.peek_hide_timer.stop();
@@ -762,7 +862,12 @@ impl App {
         self.island.window().set_position(slint::PhysicalPosition::new(x, y));
     }
 
-    /// Records where the user dropped the island and snaps it back to the top edge.
+    pub(super) fn schedule_trim_working_set(&self, delay: Duration) {
+        self.trim_timer.start(slint::TimerMode::SingleShot, delay, move || {
+            window::trim_working_set();
+        });
+    }
+
     fn finish_move(app: &Rc<Self>) {
         app.record_move();
         app.place();
@@ -860,15 +965,16 @@ fn light_taskbar() -> bool {
     result.is_ok() && value == 1
 }
 
-/// Close handler for the settings window: releases it instead of keeping it hidden.
-fn with_close(weak: &Weak<App>) -> impl Fn() -> slint::CloseRequestResponse + 'static {
-    let weak = weak.clone();
-    move || {
-        if let Some(app) = weak.upgrade() {
-            app.close_settings();
-        }
-        slint::CloseRequestResponse::HideWindow
-    }
+/// Decodes a small bundled PNG asset (e.g. tray icon) into a `slint::Image` without
+/// baking large static texture tables into the compiled executable.
+fn decode_png_icon(bytes: &[u8]) -> slint::Image {
+    let Ok(img) = image::load_from_memory(bytes) else {
+        return slint::Image::default();
+    };
+    let rgba = img.to_rgba8();
+    let (w, h) = rgba.dimensions();
+    let buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&rgba, w, h);
+    slint::Image::from_rgba8(buf)
 }
 
 /// Binds `Theme.rounded-border` to a small cached SDF rasterizer shared by runtime and tests.

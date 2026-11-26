@@ -53,6 +53,10 @@ export global AppState {
 
     // Set by Rust; the island only requests changes through AppActions.
     in property <bool> expanded;
+    // Keeps the native window envelope wide across expand/collapse animations.
+    in-out property <bool> surface-expanded: false;
+    // Keeps the compact envelope wide briefly while compact media/activity animations shrink.
+    in-out property <bool> surface-compact-wide: false;
     // Tracked by the native island window, including when the pointer is over child controls.
     in property <bool> pointer-inside;
     // The island is shown (not hidden by the user or for a full-screen application).
@@ -127,6 +131,8 @@ export global ClipboardState {
 export global ClipboardActions {
     // The shelf is shown and needs its data.
     callback opened();
+    // The shelf is hidden and can release its loaded rows and decoded thumbnails.
+    callback closed();
     callback search-changed(string);
     callback filter-changed();
     // Copies an entry back to the clipboard; `close` also collapses the island.
@@ -248,6 +254,8 @@ export global ControlsState {
     in-out property <string> wifi-password;
     // Focus state for numeric inputs or password boxes so island-wide shortcuts stand down.
     in-out property <bool> input-busy;
+    // Bumped when non-text controls or panel background are clicked so PercentInput commits and blurs.
+    in-out property <int> blur-percent-tick;
 
     in property <int> bluetooth-radio: -1;
     in property <[DeviceRow]> devices;
@@ -275,6 +283,7 @@ export global ControlsState {
 export global ControlsActions {
     // 0 Sound, 1 Brightness, 2 Bluetooth, 3 Wi-Fi: the pop-up opened.
     callback opened(int);
+    callback closed();
     callback set-radio(int, bool);
     callback join(string, string);
     callback disconnect-wifi();

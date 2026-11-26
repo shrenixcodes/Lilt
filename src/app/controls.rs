@@ -140,6 +140,9 @@ impl App {
             let (Some(app), Some(panel)) = (w.upgrade(), panel(index)) else { return };
             App::open_controls(&app, panel);
         });
+        actions.on_closed(super::with(&weak, |app| {
+            App::clear_controls_ui(app);
+        }));
         let w = weak.clone();
         actions.on_set_radio(move |index, on| {
             let (Some(app), Some(panel)) = (w.upgrade(), panel(index)) else { return };
@@ -278,9 +281,27 @@ impl App {
         });
     }
 
+    pub(super) fn clear_controls_ui(app: &Rc<Self>) {
+        app.controls.refresh_timer.stop();
+        app.controls.open.set(None);
+        app.controls.busy.set(false);
+        app.controls.session_icons.borrow_mut().clear();
+        let state = app.island.global::<ControlsState>();
+        state.set_networks(ModelRc::default());
+        state.set_devices(ModelRc::default());
+        state.set_sessions(ModelRc::default());
+        state.set_output_names(ModelRc::default());
+        state.set_output_ids(ModelRc::default());
+        state.set_input_names(ModelRc::default());
+        state.set_input_ids(ModelRc::default());
+    }
+
     fn controls_update(app: &Rc<Self>, update: Update) {
         let state = app.island.global::<ControlsState>();
         let open = app.controls.open.get();
+        if open.is_none() && !app.expanded() {
+            return;
+        }
         let radio = |on: Option<bool>| on.map_or(-1, i32::from);
         match update {
             Update::Wifi(view) => {

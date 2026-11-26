@@ -17,8 +17,8 @@ use crate::tasks::time::now_unix;
 const SETTLE: Duration = Duration::from_millis(150);
 /// Old history is removed at least this often while Lilt runs.
 const PRUNE_INTERVAL: Duration = Duration::from_secs(3600);
-/// Entries sent to the shelf at a time.
-pub const LIST_LIMIT: usize = 200;
+/// Entries sent to the shelf at a time while open.
+pub const LIST_LIMIT: usize = 80;
 
 #[derive(Clone, Debug)]
 pub struct Config {
@@ -37,6 +37,10 @@ impl Default for Config {
 #[derive(Debug)]
 pub enum Command {
     Configure(Config),
+    /// Controls whether listing updates should build UI rows & thumbnails (`true` only while open).
+    SetActive(bool),
+    /// Requests lightweight total/history/disk counts without loading rows.
+    RequestCounts,
     /// The clipboard changed (`WM_CLIPBOARDUPDATE`).
     Changed,
     List {
@@ -57,6 +61,11 @@ pub enum Command {
 pub enum Update {
     Listing {
         listing: Listing,
+        total: usize,
+        history: usize,
+        bytes: u64,
+    },
+    Counts {
         total: usize,
         history: usize,
         bytes: u64,
@@ -85,11 +94,12 @@ pub struct ClipboardService {
 
 impl ClipboardService {
     /// Starts the worker. `publish` is called on the worker thread.
-    pub fn start(path: PathBuf, config: Config, publish: impl Fn(Update) + Send + 'static) -> Self {
+    pub fn start(path: PathBuf, config: Config, active: bool, publish: impl Fn(Update) + Send + 'static) -> Self {
         let (sender, receiver) = mpsc::channel();
         let worker = std::thread::Builder::new()
             .name("lilt-clipboard".into())
-            .spawn(move || run(&path, config, &receiver, &publish))
+            .stack_size(512 * 1024)
+            .spawn(move || run(&path, config, active, &receiver, &publish))
             .map_err(|err| tracing::error!(%err, "failed to start the clipboard worker"))
             .ok();
         Self { sender, worker }
@@ -112,6 +122,7 @@ impl Drop for ClipboardService {
 struct Worker<'a> {
     store: ClipboardStore,
     config: Config,
+    active: bool,
     publish: &'a dyn Fn(Update),
     search: String,
     filter: Filter,
@@ -119,7 +130,7 @@ struct Worker<'a> {
     seen: u32,
 }
 
-fn run(path: &std::path::Path, config: Config, receiver: &Receiver<Message>, publish: &dyn Fn(Update)) {
+fn run(path: &std::path::Path, config: Config, active: bool, receiver: &Receiver<Message>, publish: &dyn Fn(Update)) {
     let store = match ClipboardStore::open(path) {
         Ok(store) => store,
         Err(err) => {
@@ -129,10 +140,17 @@ fn run(path: &std::path::Path, config: Config, receiver: &Receiver<Message>, pub
             return;
         }
     };
-    let mut worker =
-        Worker { store, config, publish, search: String::new(), filter: Filter::All, seen: capture::sequence() };
+    let mut worker = Worker {
+        store,
+        config,
+        active,
+        publish,
+        search: String::new(),
+        filter: Filter::All,
+        seen: capture::sequence(),
+    };
     worker.prune();
-    worker.publish_listing();
+    worker.publish_refresh();
     let mut changed_at: Option<Instant> = None;
     let mut next_prune = Instant::now() + PRUNE_INTERVAL;
     loop {
@@ -146,11 +164,15 @@ fn run(path: &std::path::Path, config: Config, receiver: &Receiver<Message>, pub
         let mut batch: Vec<Message> = message.into_iter().collect();
         batch.extend(receiver.try_iter());
         let mut relist = false;
+        let mut recount = false;
         for message in batch {
             match message {
                 Message::Shutdown => return,
                 Message::Command(Command::Changed) => {
                     changed_at.get_or_insert_with(Instant::now);
+                }
+                Message::Command(Command::RequestCounts) => {
+                    recount = true;
                 }
                 Message::Command(command) => relist |= worker.handle(command),
             }
@@ -164,17 +186,24 @@ fn run(path: &std::path::Path, config: Config, receiver: &Receiver<Message>, pub
             relist |= worker.prune();
         }
         if relist {
-            worker.publish_listing();
+            worker.publish_refresh();
+        } else if recount {
+            worker.publish_counts();
         }
     }
 }
 
 impl Worker<'_> {
-    /// Handles a request; returns whether the list changed.
+    /// Handles a request; returns whether UI state needs updating.
     fn handle(&mut self, command: Command) -> bool {
         let now = now_unix();
         let result = match command {
-            Command::Changed => return false,
+            Command::Changed | Command::RequestCounts => return false,
+            Command::SetActive(active) => {
+                let became_active = active && !self.active;
+                self.active = active;
+                return became_active;
+            }
             Command::Configure(config) => {
                 self.config = config;
                 self.prune();
@@ -292,6 +321,19 @@ impl Worker<'_> {
                 false
             }
         }
+    }
+
+    fn publish_refresh(&self) {
+        if self.active {
+            self.publish_listing();
+        } else {
+            self.publish_counts();
+        }
+    }
+
+    fn publish_counts(&self) {
+        let (total, history) = self.store.counts().unwrap_or_default();
+        (self.publish)(Update::Counts { total, history, bytes: self.store.disk_usage() });
     }
 
     fn publish_listing(&self) {

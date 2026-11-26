@@ -132,6 +132,12 @@ impl App {
         });
     }
 
+    /// Samples immediately when glass is active, e.g. right after a window resize.
+    pub(super) fn sample_glass_now(&self) {
+        self.glass.soon.stop();
+        self.sample_glass();
+    }
+
     /// Reads the desktop behind the island, as blurred as the transparency setting asks,
     /// and sets the tint for its brightest text-sized area.
     fn sample_glass(&self) {

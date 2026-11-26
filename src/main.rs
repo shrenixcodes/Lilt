@@ -2,36 +2,36 @@
 // console for development.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+pub use lilt_core::{
+    ambient, app_meta, appearance, clock, dialogs, fonts, hotkey, identity, instance, logging, paths, settings,
+    settings_ipc, startup, updates, weather, window,
+};
+
 mod actions;
-mod ambient;
 mod app;
-mod appearance;
 mod artwork;
 mod calendar;
 mod clipboard;
-mod clock;
 mod controls;
-mod dialogs;
-mod fonts;
-mod hotkey;
-mod identity;
-mod instance;
-mod logging;
 mod media;
-mod paths;
-mod settings;
+#[cfg(test)]
+#[allow(dead_code)]
+mod settings_bridge;
 #[cfg(test)]
 mod snapshots;
-mod startup;
 mod system;
 mod tasks;
-mod window;
 
 mod ui {
-    slint::include_modules!();
+    #![allow(clippy::all)]
+    include!(concat!(env!("OUT_DIR"), "/app.rs"));
 }
 
-mod updates;
+#[cfg(test)]
+pub(crate) mod settings_ui {
+    #![allow(clippy::all, dead_code)]
+    include!(concat!(env!("OUT_DIR"), "/settings_app.rs"));
+}
 
 use std::process::ExitCode;
 

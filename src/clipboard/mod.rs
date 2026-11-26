@@ -102,21 +102,7 @@ impl Filter {
     }
 }
 
-/// How long captured text is kept. Pinned entries and snippets are kept until deleted.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Retention {
-    Days(u32),
-    Forever,
-}
-
-impl Retention {
-    pub fn seconds(self) -> Option<i64> {
-        match self {
-            Retention::Days(days) => Some(days as i64 * 86_400),
-            Retention::Forever => None,
-        }
-    }
-}
+pub use crate::settings::Retention;
 
 /// One entry as listed in the shelf: everything but the full text.
 #[derive(Clone, Debug, PartialEq)]
@@ -491,11 +477,6 @@ fn is_placeholder(value: &str) -> bool {
             .iter()
             .any(|p| lower.contains(p))
 }
-
-/// Executables excluded by default: password managers, which put passwords on the
-/// clipboard. Most also mark their copies as private, which Lilt honours as well.
-pub const DEFAULT_EXCLUDED_APPS: &[&str] =
-    &["1Password.exe", "Bitwarden.exe", "KeePass.exe", "KeePassXC.exe", "Enpass.exe", "Dashlane.exe"];
 
 /// Whether `source` (an executable name) is on the exclusion list. Names compare
 /// without case and with or without `.exe`.

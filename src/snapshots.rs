@@ -15,26 +15,11 @@ use slint::platform::software_renderer::{MinimalSoftwareWindow, PremultipliedRgb
 use slint::platform::{Platform, WindowAdapter};
 use slint::{ComponentHandle, LogicalPosition, PhysicalSize, PlatformError, platform::PointerEventButton};
 
+use crate::settings_ui::{Appearance as SettingsAppearance, SettingsData, SettingsWindow, Theme as SettingsTheme};
 use crate::ui::{
     AgendaEntry, AppActions, AppState, Appearance, AppearanceTokens, ArchiveRow, ArchiveRowKind, CalendarState, Island,
-    MediaAvailability, MediaInfo, Page, SettingsData, SettingsWindow, SystemInfo, TaskForm, TaskView, TasksActions,
-    TasksLayout, TasksState, Theme,
+    MediaAvailability, MediaInfo, Page, SystemInfo, TaskForm, TaskView, TasksActions, TasksLayout, TasksState, Theme,
 };
-
-impl crate::window::glass::PremulPixel for PremultipliedRgbaColor {
-    #[inline]
-    fn channels(&self) -> (u8, u8, u8, u8) {
-        (self.red, self.green, self.blue, self.alpha)
-    }
-
-    #[inline]
-    fn set_channels(&mut self, r: u8, g: u8, b: u8, a: u8) {
-        self.red = r;
-        self.green = g;
-        self.blue = b;
-        self.alpha = a;
-    }
-}
 
 /// Desktop-like backdrop the transparent island is composited onto.
 const BACKDROP: [u8; 3] = [214, 219, 228];
@@ -714,8 +699,8 @@ fn settings_follow_the_appearance() {
     settings.set_appearance_note(crate::appearance::Fallback::TransparencyOff.explanation().into());
     let selected = render_settings(&window, &clock);
     assert_ne!(midnight, selected, "selecting a card must show");
-    let theme = settings.global::<Theme>();
-    theme.set_appearance(Appearance::SmokedGlass);
+    let theme = settings.global::<SettingsTheme>();
+    theme.set_appearance(SettingsAppearance::SmokedGlass);
     let glass = render_settings(&window, &clock);
     save(&glass, "settings-appearance-glass");
     assert_ne!(selected, glass);
@@ -725,13 +710,13 @@ fn settings_follow_the_appearance() {
     }
     settings.set_section(1);
     settings.set_data(SettingsData { appearance: 2, ..settings_data() });
-    theme.set_appearance(Appearance::LiquidGlass);
+    theme.set_appearance(SettingsAppearance::LiquidGlass);
     let liquid = render_settings(&window, &clock);
     save(&liquid, "settings-appearance-liquid");
     assert_ne!(glass, liquid);
 
     // Back to Midnight restores the original window exactly.
-    theme.set_appearance(Appearance::Midnight);
+    theme.set_appearance(SettingsAppearance::Midnight);
     settings.set_section(1);
     settings.set_appearance_note("".into());
     settings.set_data(settings_data());
@@ -2001,6 +1986,76 @@ fn sound_sliders_follow_pointer_drags() {
     );
     let sessions = session_changes.borrow();
     assert!(sessions.last().unwrap() - sessions.first().unwrap() > 0.5);
+
+    // Also verify clicking mic mute and typing into mic PercentInput emit ControlsActions.
+    let mute_calls = Rc::new(std::cell::RefCell::new(Vec::<bool>::new()));
+    let mc = mute_calls.clone();
+    h.island.global::<ControlsActions>().on_set_input_muted(move |m| mc.borrow_mut().push(m));
+    let click = |px: f32, py: f32| {
+        let pos = LogicalPosition::new(x + px, y + py);
+        h.window.dispatch_event(WindowEvent::PointerMoved { position: pos });
+        h.window.dispatch_event(WindowEvent::PointerPressed { position: pos, button: PointerEventButton::Left });
+        h.window.dispatch_event(WindowEvent::PointerReleased { position: pos, button: PointerEventButton::Left });
+    };
+    click(245.0, 128.0);
+    assert_eq!(mute_calls.borrow().as_slice(), &[true], "mic mute icon click must fire set_input_muted");
+
+    // Clicking PercentInput selects all so typing replaces without backspace; Return commits & blurs.
+    click(425.0, 128.0);
+    for ch in ["3", "7"] {
+        key(&h, ch);
+    }
+    key(&h, &char::from(slint::platform::Key::Return).to_string());
+    assert!(
+        (input_changes.borrow().last().copied().unwrap_or_default() - 0.37).abs() < 0.02,
+        "mic PercentInput commit must emit 0.37: {:?}",
+        input_changes.borrow()
+    );
+    assert!(!h.island.global::<ControlsState>().get_input_busy(), "Return must blur PercentInput");
+
+    // Clicking mute while PercentInput is focused commits the edit, blurs PercentInput, and toggles mute.
+    click(425.0, 128.0);
+    for ch in ["8", "2"] {
+        key(&h, ch);
+    }
+    click(245.0, 128.0);
+    assert!(
+        (input_changes.borrow().last().copied().unwrap_or_default() - 0.82).abs() < 0.02,
+        "clicking mute must commit PercentInput edit 0.82: {:?}",
+        input_changes.borrow()
+    );
+    assert!(!h.island.global::<ControlsState>().get_input_busy(), "clicking mute must blur PercentInput");
+    assert_eq!(mute_calls.borrow().as_slice(), &[true, true]);
+
+    // Escape inside PercentInput reverts without committing and blurs without collapsing the island.
+    let escaped_collapse = Rc::new(Cell::new(false));
+    let ec = escaped_collapse.clone();
+    h.island.global::<AppActions>().on_collapse(move || ec.set(true));
+    click(425.0, 128.0);
+    for ch in ["9", "1"] {
+        key(&h, ch);
+    }
+    key(&h, &char::from(slint::platform::Key::Escape).to_string());
+    assert!(
+        (input_changes.borrow().last().copied().unwrap_or_default() - 0.82).abs() < 0.02,
+        "Escape must cancel PercentInput without emitting 0.91: {:?}",
+        input_changes.borrow()
+    );
+    assert!(!h.island.global::<ControlsState>().get_input_busy(), "Escape must blur PercentInput");
+    assert!(!escaped_collapse.get(), "first Escape must cancel PercentInput without collapsing");
+
+    // Clicking empty background blurs an edited PercentInput and commits its value.
+    click(425.0, 128.0);
+    for ch in ["6", "4"] {
+        key(&h, ch);
+    }
+    click(120.0, 60.0);
+    assert!(
+        (input_changes.borrow().last().copied().unwrap_or_default() - 0.64).abs() < 0.02,
+        "clicking SoundPanel background must commit PercentInput edit 0.64: {:?}",
+        input_changes.borrow()
+    );
+    assert!(!h.island.global::<ControlsState>().get_input_busy(), "clicking background must blur PercentInput");
 }
 
 #[test]

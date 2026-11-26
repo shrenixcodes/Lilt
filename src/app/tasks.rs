@@ -432,7 +432,14 @@ impl TasksController {
         state.set_rows(ModelRc::new(VecModel::from(rows)));
         if state.get_view() == TaskView::Done {
             self.refresh_archive();
+        } else {
+            state.set_archive(ModelRc::default());
         }
+    }
+
+    /// Drops cached archive rows when the tasks shelf collapses so Done items do not stay in RAM.
+    pub fn on_collapse(&self) {
+        self.state().set_archive(ModelRc::default());
     }
 
     fn refresh_archive(&self) {

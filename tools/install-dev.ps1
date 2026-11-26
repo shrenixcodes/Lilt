@@ -36,23 +36,31 @@ try {
     }
 
     $built = Join-Path $root 'target\release\lilt.exe'
+    $builtSettings = Join-Path $root 'target\release\lilt-settings.exe'
     $installDir = Join-Path $env:LOCALAPPDATA 'Programs\Lilt Dev'
     $installed = Join-Path $installDir 'lilt-dev.exe'
-    $running = @(Get-CimInstance Win32_Process -Filter "name = 'lilt-dev.exe'" |
-        Where-Object { $_.ExecutablePath -eq $installed })
-    foreach ($process in $running) {
-        Stop-Process -Id $process.ProcessId -Force -ErrorAction Stop
-        for ($attempt = 0; $attempt -lt 60; $attempt++) {
-            if (-not (Get-CimInstance Win32_Process -Filter "ProcessId = $($process.ProcessId)")) { break }
-            Start-Sleep -Milliseconds 500
-        }
-        if (Get-CimInstance Win32_Process -Filter "ProcessId = $($process.ProcessId)") {
-            throw "Lilt Dev process $($process.ProcessId) did not stop"
+    $installedSettings = Join-Path $installDir 'lilt-settings.exe'
+    foreach ($pair in @(
+        @{ Name = 'lilt-dev.exe'; Path = $installed },
+        @{ Name = 'lilt-settings.exe'; Path = $installedSettings }
+    )) {
+        $running = @(Get-CimInstance Win32_Process -Filter "name = '$($pair.Name)'" |
+            Where-Object { $_.ExecutablePath -eq $pair.Path })
+        foreach ($process in $running) {
+            Stop-Process -Id $process.ProcessId -Force -ErrorAction Stop
+            for ($attempt = 0; $attempt -lt 60; $attempt++) {
+                if (-not (Get-CimInstance Win32_Process -Filter "ProcessId = $($process.ProcessId)")) { break }
+                Start-Sleep -Milliseconds 500
+            }
+            if (Get-CimInstance Win32_Process -Filter "ProcessId = $($process.ProcessId)") {
+                throw "$($pair.Name) process $($process.ProcessId) did not stop"
+            }
         }
     }
 
     New-Item -ItemType Directory -Path $installDir -Force | Out-Null
     Copy-Item -LiteralPath $built -Destination $installed -Force
+    Copy-Item -LiteralPath $builtSettings -Destination $installedSettings -Force
 
     $shortcutPath = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Lilt Dev.lnk'
     $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcutPath)
