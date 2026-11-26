@@ -10,10 +10,20 @@ use windows::core::{HSTRING, PCWSTR, w};
 const RUN_KEY: PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\Run");
 const VALUE: PCWSTR = crate::identity::STARTUP_VALUE;
 
-/// The command line registered for this executable.
+/// The command line registered for the main Lilt executable.
 fn command() -> Option<String> {
     let exe = std::env::current_exe().ok()?;
-    Some(format!("\"{}\"", exe.display()))
+    let main = exe
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.eq_ignore_ascii_case("lilt-settings.exe"))
+        .then(|| {
+            let preferred = exe.with_file_name(crate::identity::MAIN_EXE);
+            if preferred.exists() { preferred } else { exe.with_file_name("lilt.exe") }
+        })
+        .filter(|path| path.exists())
+        .unwrap_or(exe);
+    Some(format!("\"{}\"", main.display()))
 }
 
 /// Whether Lilt is set to start at sign-in (for any install location).

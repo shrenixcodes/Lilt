@@ -166,7 +166,7 @@ export component Tile inherits Rectangle {
     // Glass tile borders use a cached SDF texture rather than Path or Rectangle borders:
     // Slint Rectangle double-blends diagonal corners, and Slint Path ignores dirty_region on ReusedBuffer.
     border-width: 0px;
-    accessible-role: interactive ? button : groupbox;
+    accessible-role: groupbox;
     accessible-label: label;
 
     touch := TouchArea {

@@ -22,12 +22,22 @@ fn main() {
     {
         println!("cargo:rerun-if-changed=.git/{}", branch.trim());
     }
-    // Images are decoded at build time into the software renderer's texture format, so
-    // the application needs no image decoder for its own assets.
-    let config = slint_build::CompilerConfiguration::new()
-        .with_style("fluent-dark".into())
-        .embed_resources(slint_build::EmbedResourcesKind::EmbedForSoftwareRenderer);
-    slint_build::compile_with_config("ui/app.slint", config).expect("compile Slint UI");
+    // Tray and Settings icons are decoded once on demand in Rust, and SettingsWindow lives
+    // in `settings_app.slint`, keeping the main UI slim while pre-rasterizing builtin widget SVGs.
+    slint_build::compile_with_config(
+        "ui/app.slint",
+        slint_build::CompilerConfiguration::new()
+            .with_style("fluent-dark".into())
+            .embed_resources(slint_build::EmbedResourcesKind::EmbedForSoftwareRenderer),
+    )
+    .expect("compile Slint UI");
+    slint_build::compile_with_config(
+        "ui/settings_app.slint",
+        slint_build::CompilerConfiguration::new()
+            .with_style("fluent-dark".into())
+            .embed_resources(slint_build::EmbedResourcesKind::EmbedForSoftwareRenderer),
+    )
+    .expect("compile Settings Slint UI");
     embed_windows_resources();
 }
 
@@ -85,7 +95,43 @@ END
     );
     let rc = out.join("lilt.rc");
     std::fs::write(&rc, script).expect("write resource script");
-    embed_resource::compile(&rc, embed_resource::NONE).manifest_required().expect("compile Windows resources");
+    // GNU windres splits spaced `--include-dir` arguments when invoking `cc1`, so paths
+    // like `D:\Lilt Dev` invoke `windres` directly without `--include-dir` using temp files.
+    if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("gnu") && out.to_string_lossy().contains(' ') {
+        compile_gnu_resources(&out);
+    } else {
+        embed_resource::compile(&rc, embed_resource::NONE).manifest_required().expect("compile Windows resources");
+    }
+}
+
+fn compile_gnu_resources(out: &Path) {
+    let target = std::env::var("TARGET").expect("set by Cargo");
+    let windres_target = if target.starts_with("x86_64") {
+        "pe-x86-64"
+    } else if target.starts_with("aarch64") {
+        "pe-aarch64-little"
+    } else {
+        "pe-i386"
+    };
+    let out_file = out.join("liblilt.a");
+    let status = std::process::Command::new("windres")
+        .current_dir(out)
+        .args([
+            "--target",
+            windres_target,
+            "-c",
+            "65001",
+            "--use-temp-file",
+            "--input",
+            "lilt.rc",
+            "--output",
+            "liblilt.a",
+            "--output-format=coff",
+        ])
+        .status()
+        .expect("run windres");
+    assert!(status.success(), "windres failed with {status}");
+    println!("cargo:rustc-link-arg-bins={}", out_file.display());
 }
 
 fn rc_path(path: &Path) -> String {

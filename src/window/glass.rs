@@ -35,6 +35,21 @@ impl PremulPixel for Bgra {
     }
 }
 
+impl PremulPixel for slint::platform::software_renderer::PremultipliedRgbaColor {
+    #[inline]
+    fn channels(&self) -> (u8, u8, u8, u8) {
+        (self.red, self.green, self.blue, self.alpha)
+    }
+
+    #[inline]
+    fn set_channels(&mut self, r: u8, g: u8, b: u8, a: u8) {
+        self.red = r;
+        self.green = g;
+        self.blue = b;
+        self.alpha = a;
+    }
+}
+
 /// The outline of one glass surface in physical pixels, relative to the island window.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Shape {

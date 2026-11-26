@@ -1,4 +1,4 @@
-import { ListView, ComboBox } from "std-widgets.slint";
+import { ListView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { AppState, ControlsState, ControlsActions } from "state.slint";
 import { DeviceRow, NetworkRow, Page, SessionRow } from "types.slint";
@@ -163,7 +163,10 @@ component Panel inherits VerticalLayout {
             icon: Icons.close;
             tooltip: "Close";
             tint: Theme.text-secondary;
-            clicked => { AppState.page = Page.dashboard; }
+            clicked => {
+                ControlsActions.closed();
+                AppState.page = Page.dashboard;
+            }
         }
     }
 
@@ -219,14 +222,26 @@ component PercentInput inherits Rectangle {
     in property <float> value;
     in property <string> label;
     callback changed(float);
+    property <bool> dirty;
+    property <bool> skip-commit;
+    property <int> blur-tick: ControlsState.blur-percent-tick;
     width: 48px;
     height: 23px;
     border-radius: 4px;
     background: Theme.track;
+    border-width: input.has-focus ? 1px : 0px;
+    border-color: Theme.text-secondary;
 
     function commit() {
+        if !root.dirty {
+            input.text = round(root.value * 100);
+            return;
+        }
+        root.dirty = false;
         if input.text != "" && input.text.to-float() >= 0 && input.text.to-float() <= 100 {
-            root.changed(input.text.to-float() / 100);
+            let next = input.text.to-float() / 100;
+            input.text = round(next * 100);
+            root.changed(next);
         } else {
             input.text = round(root.value * 100);
         }
@@ -234,6 +249,14 @@ component PercentInput inherits Rectangle {
 
     changed value => {
         if !input.has-focus { input.text = round(root.value * 100); }
+    }
+
+    changed blur-tick => {
+        if input.has-focus {
+            root.commit();
+            root.skip-commit = true;
+            input.clear-focus();
+        }
     }
 
     input := TextInput {
@@ -246,15 +269,51 @@ component PercentInput inherits Rectangle {
         horizontal-alignment: center;
         vertical-alignment: center;
         color: Theme.text;
+        selection-background-color: Theme.text.with-alpha(0.25);
+        selection-foreground-color: Theme.text;
         font-size: 11px;
         font-weight: 700;
         accessible-label: root.label + " percent";
+        edited => { root.dirty = true; }
         changed has-focus => {
-            if !self.has-focus { root.commit(); }
+            if self.has-focus {
+                root.dirty = false;
+                root.skip-commit = false;
+                self.select-all();
+            } else {
+                if !root.skip-commit { root.commit(); }
+                root.skip-commit = false;
+            }
             ControlsState.input-busy = self.has-focus;
             ControlsActions.busy(self.has-focus);
         }
-        accepted => { root.commit(); }
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                root.dirty = false;
+                root.skip-commit = true;
+                self.text = round(root.value * 100);
+                self.clear-focus();
+                ControlsState.blur-percent-tick += 1;
+                return accept;
+            }
+            return reject;
+        }
+        accepted => {
+            root.commit();
+            root.skip-commit = true;
+            self.clear-focus();
+            ControlsState.blur-percent-tick += 1;
+        }
+    }
+
+    // Focus and select the whole percentage when clicking anywhere on the pill while unfocused,
+    // so typing a new number replaces the current one instead of appending onto it.
+    if !input.has-focus : TouchArea {
+        mouse-cursor: text;
+        clicked => {
+            input.focus();
+            input.select-all();
+        }
     }
 }
 
@@ -284,7 +343,10 @@ component LevelRow inherits HorizontalLayout {
             icon: root.icon;
             tooltip: root.icon-label;
             tint: root.dimmed ? Theme.text-tertiary : Theme.text;
-            clicked => { root.icon-clicked(); }
+            clicked => {
+                if ControlsState.input-busy { ControlsState.blur-percent-tick += 1; }
+                root.icon-clicked();
+            }
         }
 
         if root.dynamic-sun : IconButton {
@@ -293,7 +355,10 @@ component LevelRow inherits HorizontalLayout {
             icon: Icons.sun-frames[mod(floor(clamp(slider.current-value, 0, 1) * 64), 16)];
             tooltip: root.icon-label;
             tint: root.dimmed ? Theme.text-tertiary : Theme.text;
-            clicked => { root.icon-clicked(); }
+            clicked => {
+                if ControlsState.input-busy { ControlsState.blur-percent-tick += 1; }
+                root.icon-clicked();
+            }
         }
 
         if !root.dynamic-sun && root.icon-source.width > 0 : Image {
@@ -386,120 +451,265 @@ component SessionControl inherits HorizontalLayout {
     }
 }
 
+component EndpointPicker inherits Rectangle {
+    in property <[string]> names;
+    in property <int> current-index: -1;
+    in property <string> label;
+    callback pressed();
+
+    property <bool> has-items: root.names.length > 0;
+    property <string> current-label: (root.current-index >= 0 && root.current-index < root.names.length)
+        ? root.names[root.current-index]
+        : (root.has-items ? root.names[0] : "Unavailable");
+
+    height: 32px;
+    // Match Fluent dark ComboBox geometry so Sound panels keep the same crisp look
+    // without importing std-widgets ComboBox PopupWindow machinery into the main binary.
+    border-radius: 3px;
+    background: !root.has-items ? #ffffff0a
+        : touch.pressed ? #ffffff0a
+        : touch.has-hover ? #ffffff14
+        : #ffffff0f;
+    border-width: 1px;
+    border-color: (!root.has-items || touch.pressed)
+        ? #ffffff14
+        : @linear-gradient(180deg, #ffffff17 0%, #00000012 8.33%);
+    animate background { duration: Theme.hover-duration; }
+    accessible-role: combobox;
+    accessible-label: root.label + ": " + root.current-label;
+    accessible-action-default => { if root.has-items { root.pressed(); } }
+
+    HorizontalLayout {
+        padding-left: 11px;
+        padding-right: 11px;
+        spacing: 8px;
+
+        Text {
+            horizontal-stretch: 1;
+            text: root.current-label;
+            font-size: Theme.font-sm;
+            color: !root.has-items ? Theme.text-tertiary
+                : touch.pressed ? Theme.text-secondary
+                : Theme.text;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+
+        VerticalLayout {
+            alignment: center;
+
+            Icon {
+                data: Icons.chevron-down;
+                size: 12px;
+                color: !root.has-items ? Theme.text-tertiary
+                    : touch.pressed ? Theme.text-tertiary
+                    : Theme.text-secondary;
+            }
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.has-items;
+        mouse-cursor: root.has-items ? pointer : default;
+        clicked => {
+            if ControlsState.input-busy { ControlsState.blur-percent-tick += 1; }
+            root.pressed();
+        }
+    }
+}
+
 export component SoundPanel inherits Panel {
     title: "Sound";
     settings-label: "Sound settings";
     kind: 0;
     property <int> mixer-page: 0;
+    // 0 = none, 1 = output list, 2 = input list
+    property <int> picker-open: 0;
     property <int> page-count: max(1, ceil(ControlsState.sessions.length / 4.0));
     property <int> current-page: min(root.mixer-page, root.page-count - 1);
 
     init => { ControlsActions.opened(0); }
 
-    VerticalLayout {
+    Rectangle {
         vertical-stretch: 1;
-        spacing: 8px;
-        alignment: start;
+        background: transparent;
 
-        HorizontalLayout {
-            spacing: 14px;
-            VerticalLayout {
-                width: (root.width - 2 * Theme.padding - 14px) / 2;
-                horizontal-stretch: 1;
-                spacing: 6px;
-                Text { text: "Output"; font-weight: 700; font-size: Theme.font-sm; color: Theme.text-secondary; }
-                ComboBox {
-                    model: ControlsState.output-names;
-                    current-index: ControlsState.output-index;
-                    enabled: ControlsState.output-names.length > 0;
-                    selected(value) => { if self.current-index >= 0 { ControlsActions.select-endpoint(ControlsState.output-ids[self.current-index]); } }
-                }
-                if ControlsState.sound-available : LevelRow {
-                    icon: ControlsState.muted ? Icons.volume-off : Icons.volume;
-                    icon-label: ControlsState.muted ? "Unmute output" : "Mute output";
-                    value: ControlsState.volume;
-                    dimmed: ControlsState.muted;
-                    editable-percent: true;
-                    icon-clicked => { ControlsActions.set-muted(!ControlsState.muted); }
-                    changed(v) => { ControlsActions.set-volume(v); }
-                }
-                if !ControlsState.sound-available : Text {
-                    text: "No audio output available";
-                    color: Theme.text-tertiary;
-                    font-size: Theme.font-sm;
-                }
-            }
-            VerticalLayout {
-                width: (root.width - 2 * Theme.padding - 14px) / 2;
-                horizontal-stretch: 1;
-                spacing: 6px;
-                Text { text: "Input"; font-weight: 700; font-size: Theme.font-sm; color: Theme.text-secondary; }
-                ComboBox {
-                    model: ControlsState.input-names;
-                    current-index: ControlsState.input-index;
-                    enabled: ControlsState.input-names.length > 0;
-                    selected(value) => { if self.current-index >= 0 { ControlsActions.select-endpoint(ControlsState.input-ids[self.current-index]); } }
-                }
-                if ControlsState.input-available : LevelRow {
-                    icon: ControlsState.input-muted ? Icons.microphone-off : Icons.microphone;
-                    icon-label: ControlsState.input-muted ? "Unmute microphone" : "Mute microphone";
-                    value: ControlsState.input-volume;
-                    dimmed: ControlsState.input-muted;
-                    editable-percent: true;
-                    icon-clicked => { ControlsActions.set-input-muted(!ControlsState.input-muted); }
-                    changed(v) => { ControlsActions.set-input-volume(v); }
-                }
-                if !ControlsState.input-available : Text {
-                    text: "No microphone available";
-                    color: Theme.text-tertiary;
-                    font-size: Theme.font-sm;
-                }
-            }
-        }
-
-        Rectangle { height: 1px; background: Theme.border; }
-        HorizontalLayout {
-            height: 30px;
+        VerticalLayout {
             spacing: 8px;
-            Text {
-                horizontal-stretch: 1;
-                text: "App mixer";
-                font-weight: 700;
+            alignment: start;
+
+            HorizontalLayout {
+                spacing: 14px;
+                VerticalLayout {
+                    width: (root.width - 2 * Theme.padding - 14px) / 2;
+                    horizontal-stretch: 1;
+                    spacing: 6px;
+                    Text { text: "Output"; font-weight: 700; font-size: Theme.font-sm; color: Theme.text-secondary; }
+                    EndpointPicker {
+                        label: "Output device";
+                        names: ControlsState.output-names;
+                        current-index: ControlsState.output-index;
+                        pressed => { root.picker-open = root.picker-open == 1 ? 0 : 1; }
+                    }
+                    if ControlsState.sound-available : LevelRow {
+                        icon: ControlsState.muted ? Icons.volume-off : Icons.volume;
+                        icon-label: ControlsState.muted ? "Unmute output" : "Mute output";
+                        value: ControlsState.volume;
+                        dimmed: ControlsState.muted;
+                        editable-percent: true;
+                        icon-clicked => { ControlsActions.set-muted(!ControlsState.muted); }
+                        changed(v) => { ControlsActions.set-volume(v); }
+                    }
+                    if !ControlsState.sound-available : Text {
+                        text: "No audio output available";
+                        color: Theme.text-tertiary;
+                        font-size: Theme.font-sm;
+                    }
+                }
+                VerticalLayout {
+                    width: (root.width - 2 * Theme.padding - 14px) / 2;
+                    horizontal-stretch: 1;
+                    spacing: 6px;
+                    Text { text: "Input"; font-weight: 700; font-size: Theme.font-sm; color: Theme.text-secondary; }
+                    EndpointPicker {
+                        label: "Input device";
+                        names: ControlsState.input-names;
+                        current-index: ControlsState.input-index;
+                        pressed => { root.picker-open = root.picker-open == 2 ? 0 : 2; }
+                    }
+                    if ControlsState.input-available : LevelRow {
+                        icon: ControlsState.input-muted ? Icons.microphone-off : Icons.microphone;
+                        icon-label: ControlsState.input-muted ? "Unmute microphone" : "Mute microphone";
+                        value: ControlsState.input-volume;
+                        dimmed: ControlsState.input-muted;
+                        editable-percent: true;
+                        icon-clicked => { ControlsActions.set-input-muted(!ControlsState.input-muted); }
+                        changed(v) => { ControlsActions.set-input-volume(v); }
+                    }
+                    if !ControlsState.input-available : Text {
+                        text: "No microphone available";
+                        color: Theme.text-tertiary;
+                        font-size: Theme.font-sm;
+                    }
+                }
+            }
+
+            Rectangle { height: 1px; background: Theme.border; }
+            HorizontalLayout {
+                height: 30px;
+                spacing: 8px;
+                Text {
+                    horizontal-stretch: 1;
+                    text: "App mixer";
+                    font-weight: 700;
+                    font-size: Theme.font-sm;
+                    color: Theme.text-secondary;
+                    vertical-alignment: center;
+                }
+                if root.page-count > 1 : Text {
+                    text: (root.current-page + 1) + " / " + root.page-count;
+                    font-size: Theme.font-sm;
+                    color: Theme.text-secondary;
+                    vertical-alignment: center;
+                }
+                if root.page-count > 1 : IconButton {
+                    icon: Icons.chevron-left;
+                    tooltip: "Previous apps";
+                    enabled: root.current-page > 0;
+                    clicked => { root.mixer-page = root.current-page - 1; }
+                }
+                if root.page-count > 1 : IconButton {
+                    icon: Icons.chevron-right;
+                    tooltip: "Next apps";
+                    enabled: root.current-page < root.page-count - 1;
+                    clicked => { root.mixer-page = root.current-page + 1; }
+                }
+            }
+            for row in [0, 1, 2, 3] : VerticalLayout {
+                if root.current-page * 4 + row < ControlsState.sessions.length : SessionControl {
+                    session: ControlsState.sessions[root.current-page * 4 + row];
+                }
+            }
+            if ControlsState.sessions.length == 0 : Text {
+                text: "Play audio in any app and it appears here with its own volume.";
                 font-size: Theme.font-sm;
-                color: Theme.text-secondary;
-                vertical-alignment: center;
+                color: Theme.text-tertiary;
+                wrap: word-wrap;
             }
-            if root.page-count > 1 : Text {
-                text: (root.current-page + 1) + " / " + root.page-count;
-                font-size: Theme.font-sm;
-                color: Theme.text-secondary;
-                vertical-alignment: center;
-            }
-            if root.page-count > 1 : IconButton {
-                icon: Icons.chevron-left;
-                tooltip: "Previous apps";
-                enabled: root.current-page > 0;
-                clicked => { root.mixer-page = root.current-page - 1; }
-            }
-            if root.page-count > 1 : IconButton {
-                icon: Icons.chevron-right;
-                tooltip: "Next apps";
-                enabled: root.current-page < root.page-count - 1;
-                clicked => { root.mixer-page = root.current-page + 1; }
+            Rectangle { vertical-stretch: 1; background: transparent; }
+        }
+
+        if root.picker-open != 0 : TouchArea {
+            clicked => { root.picker-open = 0; }
+        }
+
+        if root.picker-open != 0 : Rectangle {
+            property <[string]> items: root.picker-open == 1 ? ControlsState.output-names : ControlsState.input-names;
+            property <[string]> ids: root.picker-open == 1 ? ControlsState.output-ids : ControlsState.input-ids;
+            property <int> selected-index: root.picker-open == 1 ? ControlsState.output-index : ControlsState.input-index;
+
+            x: root.picker-open == 2 ? (parent.width + 14px) / 2 : 0px;
+            y: 56px;
+            width: (parent.width - 14px) / 2;
+            height: min(184px, self.items.length * 36px + 8px);
+            border-radius: 7px;
+            background: #2c2c2c;
+            border-width: 1px;
+            border-color: #ffffff14;
+            drop-shadow-blur: 16px;
+            drop-shadow-offset-y: 8px;
+            drop-shadow-color: #00000042;
+
+            ListView {
+                x: 4px;
+                y: 4px;
+                width: parent.width - 8px;
+                height: parent.height - 8px;
+
+                for name[idx] in items : Rectangle {
+                    height: 36px;
+                    border-radius: 4px;
+                    background: item-touch.pressed ? #ffffff0a
+                        : (item-touch.has-hover || idx == selected-index) ? #ffffff0f
+                        : transparent;
+
+                    if idx == selected-index : Rectangle {
+                        x: 2px;
+                        y: (parent.height - self.height) / 2;
+                        width: 3px;
+                        height: 16px;
+                        border-radius: 2px;
+                        background: Theme.accent;
+                    }
+
+                    HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 10px;
+                        spacing: 6px;
+
+                        Text {
+                            horizontal-stretch: 1;
+                            text: name;
+                            font-size: Theme.font-sm;
+                            font-weight: idx == selected-index ? 600 : 400;
+                            color: item-touch.has-hover ? #ffffffc9 : Theme.text;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                    }
+
+                    item-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            if idx >= 0 && idx < ids.length {
+                                ControlsActions.select-endpoint(ids[idx]);
+                            }
+                            root.picker-open = 0;
+                        }
+                    }
+                }
             }
         }
-        for row in [0, 1, 2, 3] : VerticalLayout {
-            if root.current-page * 4 + row < ControlsState.sessions.length : SessionControl {
-                session: ControlsState.sessions[root.current-page * 4 + row];
-            }
-        }
-        if ControlsState.sessions.length == 0 : Text {
-            text: "Play audio in any app and it appears here with its own volume.";
-            font-size: Theme.font-sm;
-            color: Theme.text-tertiary;
-            wrap: word-wrap;
-        }
-        Rectangle { vertical-stretch: 1; background: transparent; }
     }
 }
 

@@ -255,11 +255,30 @@ pub enum ClipboardRetention {
     Forever,
 }
 
+/// How long captured clipboard history is kept.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Retention {
+    Days(u32),
+    Forever,
+}
+
+impl Retention {
+    pub fn seconds(self) -> Option<i64> {
+        match self {
+            Retention::Days(days) => Some(days as i64 * 86_400),
+            Retention::Forever => None,
+        }
+    }
+}
+
+pub const DEFAULT_EXCLUDED_APPS: &[&str] =
+    &["1Password.exe", "Bitwarden.exe", "KeePass.exe", "KeePassXC.exe", "Enpass.exe", "Dashlane.exe"];
+
 impl ClipboardRetention {
     pub const ALL: [Self; 5] = [Self::Day, Self::Week, Self::Month, Self::Quarter, Self::Forever];
 
-    pub fn retention(self) -> crate::clipboard::Retention {
-        use crate::clipboard::Retention::{Days, Forever};
+    pub fn retention(self) -> Retention {
+        use Retention::{Days, Forever};
         match self {
             Self::Day => Days(1),
             Self::Week => Days(7),
@@ -408,7 +427,7 @@ impl Default for Clipboard {
             introduced: false,
             skip_unknown_sources: false,
             skip_secrets: true,
-            excluded_apps: crate::clipboard::DEFAULT_EXCLUDED_APPS.iter().map(|s| (*s).to_owned()).collect(),
+            excluded_apps: DEFAULT_EXCLUDED_APPS.iter().map(|s| (*s).to_owned()).collect(),
             retention: ClipboardRetention::Month,
             max_items: 500,
             shortcut: None,

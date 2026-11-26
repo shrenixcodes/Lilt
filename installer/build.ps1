@@ -21,7 +21,9 @@ if ($manifest -notmatch '(?m)^version\s*=\s*"(\d+\.\d+\.\d+)"') { throw 'version
 $version = $Matches[1]
 
 $exe = Join-Path $root 'target\release\lilt.exe'
+$settingsExe = Join-Path $root 'target\release\lilt-settings.exe'
 if (-not (Test-Path $exe)) { throw "missing $exe; run 'cargo build --release' first" }
+if (-not (Test-Path $settingsExe)) { throw "missing $settingsExe; run 'cargo build --release' first" }
 
 if (-not $MakeNsis) {
     $candidates = @(

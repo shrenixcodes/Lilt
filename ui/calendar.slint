@@ -8,6 +8,7 @@ import { PageHeader } from "components/page.slint";
 // Date, time and the next event. Opens the agenda.
 export component CalendarTile inherits Tile {
     interactive: true;
+    accessible-role: button;
     in property <bool> compact: false;
     label: "Calendar";
     property <bool> has-events: AppState.calendar-state == CalendarState.ready && AppState.agenda.length > 0;

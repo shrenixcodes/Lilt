@@ -62,6 +62,7 @@ component Rate inherits HorizontalLayout {
 export component SystemTile inherits Tile {
     in property <SystemInfo> info;
     interactive: true;
+    accessible-role: button;
     label: "System monitor";
 
     VerticalLayout {

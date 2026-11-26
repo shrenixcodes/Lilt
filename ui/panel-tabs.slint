@@ -1,5 +1,5 @@
 import { Theme } from "theme.slint";
-import { AppState } from "state.slint";
+import { AppState, ClipboardActions } from "state.slint";
 import { SidePanel } from "types.slint";
 import { Heading } from "components/heading.slint";
 
@@ -36,6 +36,9 @@ export component PanelTabs inherits HorizontalLayout {
         touch := TouchArea {
             mouse-cursor: pointer;
             clicked => {
+                if root.current == SidePanel.clipboard {
+                    ClipboardActions.closed();
+                }
                 AppState.side-panel = root.current == SidePanel.tasks ? SidePanel.clipboard : SidePanel.tasks;
             }
         }

@@ -8,7 +8,7 @@ use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows::core::{HSTRING, PCWSTR, w};
 
 use super::App;
-use crate::ui::{AppActions, AppState, SettingsWindow};
+use crate::ui::{AppActions, AppState};
 use crate::updates;
 
 thread_local! {
@@ -47,32 +47,7 @@ impl App {
         App::check_updates(app, !cfg!(feature = "dev-build"));
     }
 
-    pub(super) fn connect_settings_updates(app: &Rc<Self>, window: &SettingsWindow) {
-        let state = app.island.global::<AppState>();
-        window.set_update_checking(state.get_update_checking());
-        window.set_update_available(state.get_update_available());
-        window.set_update_message(state.get_update_message());
-        let weak = Rc::downgrade(app);
-        window.on_check_for_updates(move || {
-            if let Some(app) = weak.upgrade() {
-                App::check_updates(&app, false);
-            }
-        });
-        let weak = Rc::downgrade(app);
-        window.on_install_update(move || {
-            if let Some(app) = weak.upgrade() {
-                App::install_update(&app);
-            }
-        });
-        let weak = Rc::downgrade(app);
-        window.on_open_update(move || {
-            if let Some(app) = weak.upgrade() {
-                App::open_update(&app);
-            }
-        });
-    }
-
-    fn open_update(app: &Rc<Self>) {
+    pub(super) fn open_update(app: &Rc<Self>) {
         App::set_expanded(app, false);
         let url = HSTRING::from(updates::RELEASES_URL);
         let result = unsafe { ShellExecuteW(None, w!("open"), &url, PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) };
@@ -82,15 +57,10 @@ impl App {
     }
 
     fn refresh_settings_updates(&self) {
-        if let Some(window) = self.settings_window.borrow().as_ref() {
-            let state = self.island.global::<AppState>();
-            window.set_update_checking(state.get_update_checking());
-            window.set_update_available(state.get_update_available());
-            window.set_update_message(state.get_update_message());
-        }
+        self.refresh_settings_window();
     }
 
-    fn check_updates(app: &Rc<Self>, install_on_found: bool) {
+    pub(super) fn check_updates(app: &Rc<Self>, install_on_found: bool) {
         let state = app.island.global::<AppState>();
         if app.update_checking.replace(true) {
             return;
@@ -132,7 +102,7 @@ impl App {
         });
     }
 
-    fn install_update(app: &Rc<Self>) {
+    pub(super) fn install_update(app: &Rc<Self>) {
         let release = LATEST.with(|slot| slot.borrow().clone());
         let Some(release) = release else {
             app.island.global::<AppState>().set_update_message("Nothing downloaded yet".into());

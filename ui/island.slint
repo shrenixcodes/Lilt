@@ -53,11 +53,24 @@ export component Island inherits Window {
     property <length> tasks-height: root.beside ? max(360px, root.expanded-height) : 320px;
     property <length> pair-width: AppState.expanded-width + (root.tasks-box && root.beside ? root.gap + root.tasks-width : 0px);
 
-    // The window covers the largest state plus room for the shadow. Transparent pixels
-    // are click-through, so the unused area never blocks other windows.
-    width: max(root.pair-width, 340px) + 2 * Theme.margin;
-    height: (!root.tasks-box ? root.panel-height : root.beside ? max(root.panel-height, root.tasks-height) : root.panel-height + root.gap + root.tasks-height)
+    // Expand to the full panel envelope only when expanded or animating between states;
+    // while collapsed, match the active compact pill to keep the DIB and backdrop small.
+    property <bool> compact-envelope: !AppState.expanded && !AppState.surface-expanded;
+    property <length> expanded-window-width: max(root.pair-width, 340px) + 2 * Theme.margin;
+    property <length> expanded-window-height: (!root.tasks-box ? root.panel-height : root.beside ? max(root.panel-height, root.tasks-height) : root.panel-height + root.gap + root.tasks-height)
         + 2 * Theme.margin;
+    property <length> compact-box-width: (
+        root.showing-activity ? 340px
+        : AppState.surface-compact-wide ? max(AppState.compact-width + 103px, 340px)
+        : root.media-mode ? max(AppState.compact-width + 103px, 230px)
+        : (AppState.launcher-enabled && AppState.launcher-active) ? max(AppState.compact-width + 50px, 230px) + 8px
+        : AppState.compact-width + 8px
+    ) + 2 * Theme.margin;
+    property <length> compact-box-height: ((root.showing-activity || AppState.surface-compact-wide) ? Theme.activity-height : Theme.compact-height + 2px)
+        + 2 * Theme.margin;
+
+    width: root.compact-envelope ? root.compact-box-width : root.expanded-window-width;
+    height: root.compact-envelope ? root.compact-box-height : root.expanded-window-height;
     // The window's size, for the UI tests.
     out property <length> window-width: root.width;
     out property <length> window-height: root.height;
@@ -93,9 +106,13 @@ export component Island inherits Window {
     property <length> target-height: AppState.expanded ? root.expanded-height
         : root.showing-activity ? Theme.activity-height
         : Theme.compact-height;
-    // Where the island settles: centred, or, beside the tasks, at the left of the pair.
-    property <length> target-x: AppState.expanded && root.tasks-box && root.beside ? (root.width - root.pair-width) / 2
-        : (root.width - root.target-width - (root.hovering ? 8px : 0)) / 2;
+    // Where the island settles horizontally without animating against window width changes:
+    // `(root.width - self.width) / 2` tracks `HWND` centre immediately, while `beside-shift`
+    // animates smoothly between centred and beside-tasks layouts.
+    property <length> beside-shift: AppState.expanded && root.tasks-box && root.beside
+        ? -(root.pair-width - AppState.expanded-width) / 2
+        : 0px;
+    animate beside-shift { duration: Theme.resize-duration; easing: cubic-bezier(0.32, 0.72, 0, 1); }
     // Set while the pointer drags the island so that the release is not a click.
     property <bool> dragging: false;
     // Accumulates smooth trackpad wheel deltas before advancing the compact launcher.
@@ -246,7 +263,7 @@ export component Island inherits Window {
         }
 
         island := Rectangle {
-            x: root.target-x;
+            x: (root.width - self.width) / 2 + root.beside-shift;
             y: 0;
             width: root.target-width + (root.hovering ? 8px : 0);
             height: root.target-height + (root.hovering ? 2px : 0);
@@ -269,7 +286,7 @@ export component Island inherits Window {
             // coverage so rounded corners stay smooth across display scales.
             border-width: 0px;
             clip: true;
-            animate x, width, height, border-radius { duration: Theme.resize-duration; easing: cubic-bezier(0.32, 0.72, 0, 1); }
+            animate width, height, border-radius { duration: Theme.resize-duration; easing: cubic-bezier(0.32, 0.72, 0, 1); }
 
             if Theme.hue-gradient > 0 && Theme.sheen.alpha > 0 : GlassSheen {
                 width: parent.width;

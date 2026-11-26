@@ -14,14 +14,24 @@ impl Drop for InstanceGuard {
     }
 }
 
-/// Returns `None` if another Lilt process already holds the guard in this session.
-pub fn acquire() -> Option<InstanceGuard> {
+/// Returns `None` if another process already holds `mutex` in this session.
+fn acquire_named(mutex: windows::core::PCWSTR) -> Option<InstanceGuard> {
     unsafe {
-        let handle = CreateMutexW(None, true, crate::identity::INSTANCE_MUTEX).ok()?;
+        let handle = CreateMutexW(None, true, mutex).ok()?;
         if GetLastError() == ERROR_ALREADY_EXISTS {
             let _ = CloseHandle(handle);
             return None;
         }
         Some(InstanceGuard(handle))
     }
+}
+
+/// Returns `None` if another Lilt process already holds the guard in this session.
+pub fn acquire() -> Option<InstanceGuard> {
+    acquire_named(crate::identity::INSTANCE_MUTEX)
+}
+
+/// Returns `None` if another Lilt Settings helper process already holds the guard.
+pub fn acquire_settings() -> Option<InstanceGuard> {
+    acquire_named(crate::identity::SETTINGS_MUTEX)
 }

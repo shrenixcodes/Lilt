@@ -50,6 +50,7 @@ pub enum Notice {
     MoveFinished,
     CenterSnap(bool),
     ScaleChanged,
+    Resized,
 }
 
 type NoticeHandler = Rc<dyn Fn(Notice)>;
@@ -205,6 +206,25 @@ impl Win32Window {
         Some(rect)
     }
 
+    /// Drops cached glass backdrop pixels (e.g. before resizing or clearing blur).
+    pub fn clear_backdrop(&self) {
+        self.backdrop.replace(None);
+    }
+
+    /// Clears Slint's internal software-renderer partial cache.
+    pub fn reset_render_cache(&self) {
+        self.renderer.set_repaint_buffer_type(RepaintBufferType::NewBuffer);
+        self.renderer.set_repaint_buffer_type(RepaintBufferType::ReusedBuffer);
+        self.needs_redraw.set(true);
+    }
+
+    /// Releases the DIB surface, glass backdrop and renderer caches while the window is off-screen.
+    pub fn release_buffers(&self) {
+        self.surface.replace(None);
+        self.backdrop.replace(None);
+        self.reset_render_cache();
+    }
+
     /// Shows a newly read desktop behind the glass surfaces, bent along their edges by
     /// `refraction` (0 for none).
     pub fn set_backdrop(&self, backdrop: Backdrop, refraction: f32) {
@@ -330,11 +350,18 @@ impl Win32Window {
             return;
         }
         self.size.set(size);
+        if self.kind == WindowKind::Island {
+            // A backdrop captured for a different window size must not stretch over the new one.
+            self.backdrop.replace(None);
+        }
         if resize_native {
             self.resize_native(size);
         }
         self.window.dispatch_event(WindowEvent::Resized { size: size.to_logical(self.scale.get()) });
         self.needs_redraw.set(true);
+        if self.kind == WindowKind::Island {
+            self.notify(Notice::Resized);
+        }
     }
 
     fn resize_native(&self, size: PhysicalSize) {
@@ -787,6 +814,9 @@ impl WindowAdapter for Win32Window {
         } else if let Some(hwnd) = self.hwnd.get() {
             unsafe {
                 let _ = ShowWindow(hwnd, SW_HIDE);
+            }
+            if self.kind == WindowKind::Island {
+                self.release_buffers();
             }
         }
         Ok(())

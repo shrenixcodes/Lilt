@@ -30,6 +30,7 @@ const NOTICE_TIME: Duration = Duration::from_secs(4);
 pub(crate) struct ClipboardController {
     path: PathBuf,
     service: RefCell<Option<ClipboardService>>,
+    active: Cell<bool>,
     rows: Rc<VecModel<ClipRow>>,
     thumbnails: RefCell<HashMap<i64, slint::Image>>,
     /// The id of the entry chosen with the keyboard.
@@ -53,6 +54,7 @@ impl ClipboardController {
         Self {
             path,
             service: RefCell::new(None),
+            active: Cell::new(false),
             rows: Rc::new(VecModel::default()),
             thumbnails: RefCell::new(HashMap::new()),
             selected: Cell::new(None),
@@ -251,8 +253,13 @@ impl App {
         let with = |f: fn(&Rc<App>)| super::with(&weak, f);
 
         actions.on_opened(with(|app| {
+            app.clipboard.active.set(true);
             App::start_clipboard(app);
+            app.clipboard.send(Command::SetActive(true));
             app.request_listing();
+        }));
+        actions.on_closed(with(|app| {
+            app.clear_clipboard_ui();
         }));
         let w = weak.clone();
         actions.on_search_changed(move |_| {
@@ -392,7 +399,8 @@ impl App {
         }
         let config = clipboard_config(&app.settings.borrow().clipboard);
         app.clipboard.config.replace(Some(config.clone()));
-        let service = ClipboardService::start(app.clipboard.path.clone(), config, |update| {
+        let active = app.clipboard.active.get();
+        let service = ClipboardService::start(app.clipboard.path.clone(), config, active, |update| {
             post(move |app| App::clipboard_update(app, update));
         });
         app.clipboard.service.replace(Some(service));
@@ -405,6 +413,9 @@ impl App {
         state.set_show_clipboard(settings.show);
         if !settings.show && state.get_side_panel() == SidePanel::Clipboard {
             state.set_side_panel(SidePanel::Tasks);
+        }
+        if !settings.show {
+            app.clear_clipboard_ui();
         }
         if !settings.capture {
             app.clipboard.paused.set(false);
@@ -486,13 +497,22 @@ impl App {
         match update {
             Update::Listing { listing, total, history, bytes } => {
                 app.clipboard.counts.set((total, history));
-                app.show_listing(&listing);
+                if app.clipboard.active.get() {
+                    app.show_listing(&listing);
+                }
                 state.set_ready(true);
                 state.set_history_count(history as i32);
                 app.update_clipboard_status();
-                if let Some(window) = app.settings_window.borrow().as_ref() {
-                    window.set_clipboard_usage(usage_text(total, bytes).into());
-                }
+                app.clipboard_usage.replace(usage_text(total, bytes));
+                app.refresh_settings_window();
+            }
+            Update::Counts { total, history, bytes } => {
+                app.clipboard.counts.set((total, history));
+                state.set_ready(true);
+                state.set_history_count(history as i32);
+                app.update_clipboard_status();
+                app.clipboard_usage.replace(usage_text(total, bytes));
+                app.refresh_settings_window();
             }
             Update::Copied(id) => {
                 state.set_copied_id(id as i32);
@@ -539,10 +559,8 @@ impl App {
         let grouped = search.is_empty() && state.get_filter() == ClipFilter::All;
         let rows = {
             let mut cache = self.clipboard.thumbnails.borrow_mut();
-            if grouped {
-                let live_ids: HashSet<i64> = listing.entries.iter().map(|e| e.id).collect();
-                cache.retain(|id, _| live_ids.contains(id));
-            }
+            let live_ids: HashSet<i64> = listing.entries.iter().map(|e| e.id).collect();
+            cache.retain(|id, _| live_ids.contains(id));
             build_rows_cached(&listing.entries, grouped, now_unix(), &mut cache)
         };
         // Keep the chosen entry; while searching, the best match is chosen.
@@ -627,14 +645,25 @@ impl App {
     /// Fills the settings window's storage line, starting the worker if needed.
     pub(super) fn refresh_clipboard_usage(app: &Rc<Self>) {
         App::start_clipboard(app);
-        app.request_listing();
+        app.clipboard.send(Command::RequestCounts);
+    }
+
+    pub(super) fn clear_clipboard_ui(&self) {
+        self.clipboard.active.set(false);
+        self.clipboard.search_timer.stop();
+        self.clipboard.send(Command::SetActive(false));
+        self.clipboard.rows.set_vec(Vec::new());
+        self.clipboard.thumbnails.borrow_mut().clear();
+        self.clipboard.selected.set(None);
+        let state = self.island.global::<ClipboardState>();
+        state.set_selected(-1);
+        state.set_selected_top(0.0);
     }
 
     pub(super) fn reset_clipboard_ui(&self) {
         let state = self.island.global::<ClipboardState>();
         state.set_editing(false);
-        self.clipboard.selected.set(None);
-        state.set_selected(-1);
+        self.clear_clipboard_ui();
     }
 }
 

@@ -88,6 +88,7 @@ Section "Lilt" SecApp
 
   SetOutPath "$INSTDIR"
   File "${ROOT}\target\release\${EXE}"
+  File "${ROOT}\target\release\lilt-settings.exe"
   File "/oname=LICENSE.txt" "${ROOT}\LICENSE"
   File "/oname=THIRD-PARTY-NOTICES.md" "${ROOT}\THIRD-PARTY-NOTICES.md"
   WriteUninstaller "$INSTDIR\uninstall.exe"
@@ -130,6 +131,7 @@ Section "Uninstall"
   !insertmacro CloseRunningLilt
 
   Delete "$INSTDIR\${EXE}"
+  Delete "$INSTDIR\lilt-settings.exe"
   Delete "$INSTDIR\LICENSE.txt"
   Delete "$INSTDIR\THIRD-PARTY-NOTICES.md"
   Delete "$INSTDIR\uninstall.exe"

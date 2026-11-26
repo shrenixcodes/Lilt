@@ -505,7 +505,8 @@ component AppearanceCard inherits Rectangle {
 
 export component SettingsWindow inherits Window {
     title: "Lilt Settings";
-    icon: @image-url("../assets/icons/lilt.png");
+    in property <image> app-icon;
+    icon: root.app-icon;
     preferred-width: 840px;
     preferred-height: 580px;
     // Wide enough that the three Appearance cards (min 150px each, plus the sidebar,

@@ -25,7 +25,10 @@ use slint::platform::{EventLoopProxy, Platform, WindowAdapter};
 use slint::{EventLoopError, PlatformError};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::Threading::INFINITE;
+use windows::Win32::System::Memory::{
+    GetProcessHeap, HEAP_FLAGS, HeapCompact, SETPROCESSWORKINGSETSIZEEX_FLAGS, SetProcessWorkingSetSizeEx,
+};
+use windows::Win32::System::Threading::{GetCurrentProcess, INFINITE};
 use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
 use windows::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -77,12 +80,38 @@ pub fn control_window() -> HWND {
     HWND(CONTROL.load(Ordering::Acquire) as *mut _)
 }
 
+/// Returns the running main Lilt control window, if active.
+pub fn main_control_window() -> HWND {
+    unsafe { FindWindowW(CONTROL_CLASS, PCWSTR::null()) }.unwrap_or_default()
+}
+
+/// Returns the running Settings helper control window, if open.
+pub fn settings_control_window() -> HWND {
+    unsafe { FindWindowW(crate::identity::SETTINGS_CONTROL_CLASS, PCWSTR::null()) }.unwrap_or_default()
+}
+
 /// Asks an already running instance to show its island.
 pub fn signal_running_instance() {
-    unsafe {
-        if let Ok(hwnd) = FindWindowW(CONTROL_CLASS, PCWSTR::null()) {
+    let hwnd = main_control_window();
+    if !hwnd.is_invalid() {
+        unsafe {
             let _ = PostMessageW(Some(hwnd), WM_APP_ACTIVATE, WPARAM(0), LPARAM(0));
         }
+    }
+}
+
+/// Compacts the process heap and trims cold working-set pages so idle physical RAM drops promptly.
+pub fn trim_working_set() {
+    unsafe {
+        if let Ok(heap) = GetProcessHeap() {
+            let _ = HeapCompact(heap, HEAP_FLAGS(0));
+        }
+        let _ = SetProcessWorkingSetSizeEx(
+            GetCurrentProcess(),
+            usize::MAX,
+            usize::MAX,
+            SETPROCESSWORKINGSETSIZEEX_FLAGS(0),
+        );
     }
 }
 
@@ -159,8 +188,17 @@ fn run_queued() {
     }
 }
 
-/// Registers window classes, creates the control window and installs the platform.
+/// Registers window classes, creates the main control window and installs the platform.
 pub fn install() -> Result<(), PlatformError> {
+    install_with(CONTROL_CLASS, w!("Lilt"))
+}
+
+/// Registers window classes, creates the Settings helper control window and installs the platform.
+pub fn install_settings() -> Result<(), PlatformError> {
+    install_with(crate::identity::SETTINGS_CONTROL_CLASS, w!("Lilt Settings"))
+}
+
+fn install_with(control_class: PCWSTR, control_title: PCWSTR) -> Result<(), PlatformError> {
     unsafe {
         // The manifest already requests this; the call is a fallback for builds whose
         // linker dropped it, and fails harmlessly otherwise.
@@ -169,12 +207,11 @@ pub fn install() -> Result<(), PlatformError> {
         let instance = GetModuleHandleW(None).map_err(|e| PlatformError::Other(e.to_string()))?;
         let icon = LoadIconW(Some(instance.into()), PCWSTR(1 as _)).ok();
         let cursor = LoadCursorW(None, IDC_ARROW).ok();
-        let classes: [(PCWSTR, WNDPROC); 3] = [
+        for (class, procedure) in [
             (ISLAND_CLASS, Some(adapter::window_proc as _)),
             (WINDOW_CLASS, Some(adapter::window_proc as _)),
-            (CONTROL_CLASS, Some(control_proc as _)),
-        ];
-        for (class, procedure) in classes {
+            (control_class, Some(control_proc as _)),
+        ] {
             let class = WNDCLASSEXW {
                 cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
                 style: CS_HREDRAW | CS_VREDRAW,
@@ -194,8 +231,8 @@ pub fn install() -> Result<(), PlatformError> {
         // latter does not receive broadcasts such as WM_DISPLAYCHANGE.
         let control = CreateWindowExW(
             WS_EX_TOOLWINDOW,
-            CONTROL_CLASS,
-            w!("Lilt"),
+            control_class,
+            control_title,
             WS_POPUP,
             0,
             0,

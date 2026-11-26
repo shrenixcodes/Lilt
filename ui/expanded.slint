@@ -1,6 +1,6 @@
 import { Theme } from "theme.slint";
 import { Page } from "types.slint";
-import { AppState, AppActions } from "state.slint";
+import { AppState, AppActions, ControlsState } from "state.slint";
 import { MediaPlayer } from "media-player.slint";
 import { SystemPage } from "system-monitor.slint";
 import { CalendarTile, CalendarPage } from "calendar.slint";
@@ -16,7 +16,11 @@ export component ExpandedView inherits Rectangle {
         - (AppState.show-calendar ? root.calendar-width + Theme.gap : 0px);
 
     // Swallows clicks on padding and empty areas so they don't collapse the island.
-    TouchArea { }
+    TouchArea {
+        clicked => {
+            if ControlsState.input-busy { ControlsState.blur-percent-tick += 1; }
+        }
+    }
 
     if AppState.page == Page.dashboard: VerticalLayout {
         padding: Theme.padding;

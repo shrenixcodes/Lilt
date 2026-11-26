@@ -52,6 +52,7 @@ impl App {
                 app.media_state.replace(None);
                 app.last_track.replace(None);
                 app.activity_timer.stop();
+                App::hold_compact_wide(app);
                 state.set_activity(false);
                 state.set_media(if state.get_media_grace() {
                     MediaInfo {
@@ -114,6 +115,7 @@ impl App {
             app.idle_grace_timer.start(slint::TimerMode::SingleShot, Duration::from_secs(10), move || {
                 let Some(app) = weak.upgrade() else { return };
                 let state = app.island.global::<AppState>();
+                App::hold_compact_wide(&app);
                 state.set_media_grace(false);
                 if state.get_media().availability != MediaAvailability::Active {
                     let availability = state.get_media().availability;
@@ -141,10 +143,11 @@ impl App {
         }
         let state = app.island.global::<AppState>();
         state.set_activity(true);
-        let weak = app.island.as_weak();
+        let weak = Rc::downgrade(app);
         app.activity_timer.start(slint::TimerMode::SingleShot, ACTIVITY_DURATION, move || {
-            if let Some(island) = weak.upgrade() {
-                island.global::<AppState>().set_activity(false);
+            if let Some(app) = weak.upgrade() {
+                App::hold_compact_wide(&app);
+                app.island.global::<AppState>().set_activity(false);
             }
         });
     }

@@ -97,7 +97,7 @@ impl TaskStore {
         // A small page cache: the task list is tiny and is also kept in memory.
         conn.execute_batch(
             "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA cache_size = -256; \
-             PRAGMA temp_store = MEMORY;",
+             PRAGMA temp_store = FILE;",
         )?;
         let store = Self { conn };
         store.migrate()?;
