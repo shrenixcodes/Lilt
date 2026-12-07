@@ -6,6 +6,10 @@ All notable changes to Lilt are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Restored the three-tile expanded dashboard: calendar, a system tile with CPU and RAM meters and network rates, and the two-row quick actions grid. The combined control deck is removed, and the auto-hide action stays highlighted while it is on.
+
 ## [0.6.2] - 2026-11-25
 
 ### Changed
