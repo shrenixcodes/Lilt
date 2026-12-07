@@ -2274,7 +2274,7 @@ fn snippet_editor_and_task_notes_scroll_with_cursor_below_fold() {
 }
 
 #[test]
-fn narrow_expanded_dashboard_fits_control_deck_at_min_width() {
+fn narrow_expanded_dashboard_fits_three_tiles_at_min_width() {
     let h = Harness::new(1.0);
     h.theme().set_appearance(Appearance::LiquidGlass);
     h.state().set_expanded_width(400.0);
@@ -2294,7 +2294,7 @@ fn narrow_expanded_dashboard_fits_control_deck_at_min_width() {
     save(&image, "expanded-narrow-400");
     assert_eq!(h.island.get_body_width(), 400.0);
 
-    // The rightmost action pill (Settings gear) sits cleanly inside ControlDeck rather than
+    // The Settings gear in the quick actions tile sits cleanly inside the tile rather than
     // spilling into the outer 14 px ExpandedView margin.
     let bx = h.island.get_body_x() as u32;
     let margin_x = bx + 400 - 12;
@@ -2303,7 +2303,7 @@ fn narrow_expanded_dashboard_fits_control_deck_at_min_width() {
         (200..226).map(|y| ((bx + 356)..(bx + 384)).map(|x| image.get_pixel(x, y)[0]).max().unwrap()).max().unwrap();
     assert!(
         gear_max > max_margin_luma + 30,
-        "rightmost Settings pill should render brightly inside ControlDeck ({gear_max}) with clear outer margin ({max_margin_luma})"
+        "Settings gear should render brightly inside the quick actions tile ({gear_max}) with clear outer margin ({max_margin_luma})"
     );
 }
 
@@ -2391,7 +2391,7 @@ fn reused_buffer_partial_repaints_never_accumulate_tile_or_island_borders() {
         });
     };
 
-    // Initial settled frame + baseline sample on ControlDeck's top, bottom, and left borders.
+    // Initial settled frame + baseline sample of the dashboard tile borders.
     paint_step(&mut buffer);
     settle();
     paint_step(&mut buffer);
@@ -2427,7 +2427,7 @@ fn reused_buffer_partial_repaints_never_accumulate_tile_or_island_borders() {
                 let n = buffer[y * size.width as usize + x];
                 assert!(
                     n.red.abs_diff(b.red) <= 2 && n.alpha.abs_diff(b.alpha) <= 2,
-                    "partial repaint accumulated on ControlDeck border at ({x},{y}): before={b:?} after={n:?}"
+                    "partial repaint accumulated on a dashboard tile border at ({x},{y}): before={b:?} after={n:?}"
                 );
             }
         }
