@@ -6,6 +6,19 @@ All notable changes to Lilt are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.6.3] - 2026-12-07
+
+### Changed
+
+- Restored the three-tile expanded dashboard: calendar, a system tile with CPU and RAM meters and network rates, and the two-row quick actions grid. The combined control deck is removed, and the auto-hide action stays highlighted while it is on.
+- Reduced idle memory use: island buffers are sized to the current state and released while collapsed or tucked away, data for closed clipboard, archive and controls views loads on demand, and SQLite keeps temporary data in files.
+- Settings now opens in a separate `lilt-settings` process that starts on demand, so the island no longer holds the Settings window in memory.
+
+### Fixed
+
+- Restored the dark styling and alignment of the Sound device picker.
+- Percentage inputs select all on focus, clear focus on `Escape` and `Enter`, and commit when clicking elsewhere.
+
 ## [0.6.2] - 2026-11-25
 
 ### Changed
