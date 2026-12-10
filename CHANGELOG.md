@@ -6,6 +6,10 @@ All notable changes to Lilt are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Glass and tile borders cost less to draw: the inside of each surface no longer goes through the outline calculation, and the glass blend avoids a library call per colour channel. A full redraw of Liquid Glass at 100 % transparency takes about half as long, with identical pixels.
+
 ## [0.6.3] - 2026-12-07
 
 ### Changed
