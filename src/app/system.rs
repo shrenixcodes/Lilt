@@ -68,14 +68,17 @@ impl App {
         let mut info = state.get_system();
         match metric {
             Metric::Cpu => {
-                let cpu = monitor.cpu();
+                // The bar follows the whole percentage that is shown: a change too small to
+                // alter the number would otherwise start a redraw animation for nothing.
+                let cpu = monitor.cpu().round();
                 info.cpu = cpu / 100.0;
                 info.cpu_text = format!("{cpu:.0}%").into();
             }
             Metric::Memory => {
                 let memory = monitor.memory();
-                info.memory = memory.used_fraction();
-                info.memory_text = format!("{:.0}%", memory.used_fraction() * 100.0).into();
+                let percent = (memory.used_fraction() * 100.0).round();
+                info.memory = percent / 100.0;
+                info.memory_text = format!("{percent:.0}%").into();
                 info.memory_detail =
                     format!("{} of {} in use", system::format_gb(memory.used()), system::format_gb(memory.total))
                         .into();
