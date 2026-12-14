@@ -127,6 +127,14 @@ SectionEnd
   !insertmacro MUI_DESCRIPTION_TEXT ${SecStartup} "Start Lilt automatically. This can be changed later in Lilt's settings."
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 
+Function .onInstSuccess
+  ClearErrors
+  ${GetOptions} $CMDLINE "/RESTART" $0
+  ${IfNot} ${Errors}
+    Exec '"$INSTDIR\${EXE}"'
+  ${EndIf}
+FunctionEnd
+
 Section "Uninstall"
   !insertmacro CloseRunningLilt
 

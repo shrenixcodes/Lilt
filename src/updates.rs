@@ -129,9 +129,25 @@ fn absolute_url(url: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Percentage (0..=100) for `downloaded` out of `total`, or `None` when total is unknown.
+pub fn progress_percent(downloaded: u64, total: u64) -> Option<u32> {
+    (total > 0).then(|| (downloaded.saturating_mul(100) / total).min(100) as u32)
+}
+
 /// Downloads `url` to `dest` with a strict size cap. The destination directory is
 /// created if it doesn't exist; a partial file is removed on error.
 pub fn download(url: &str, dest: &Path) -> Result<(), String> {
+    download_with_progress(url, dest, 0, |_, _| {})
+}
+
+/// Downloads `url` to `dest`, invoking `on_progress(downloaded_bytes, total_bytes)` as
+/// chunks arrive. `expected_size` is used when the HTTP response omits `Content-Length`.
+pub fn download_with_progress(
+    url: &str,
+    dest: &Path,
+    expected_size: u64,
+    mut on_progress: impl FnMut(u64, u64),
+) -> Result<(), String> {
     absolute_url(url)?;
     if let Some(parent) = dest.parent() {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -146,21 +162,45 @@ pub fn download(url: &str, dest: &Path) -> Result<(), String> {
     if length > MAX_INSTALLER_BYTES {
         return Err(format!("Update is larger than expected ({length} bytes)."));
     }
-    let mut reader = response.into_reader().take(MAX_INSTALLER_BYTES);
-    let mut file = std::fs::File::create(dest).map_err(|e| e.to_string())?;
+    let total = if length > 0 { length } else { expected_size.min(MAX_INSTALLER_BYTES) };
+    let mut part_os = dest.as_os_str().to_os_string();
+    part_os.push(".part");
+    let part = PathBuf::from(part_os);
+
+    let mut reader = response.into_reader().take(MAX_INSTALLER_BYTES + 1);
+    on_progress(0, total);
+    let write_result = stream_to_file(&part, &mut reader, total, &mut on_progress);
+    if let Err(err) = write_result {
+        let _ = std::fs::remove_file(&part);
+        return Err(err);
+    }
+    std::fs::rename(&part, dest).map_err(|e| {
+        let _ = std::fs::remove_file(&part);
+        e.to_string()
+    })?;
+    Ok(())
+}
+
+fn stream_to_file(
+    part: &Path,
+    reader: &mut impl Read,
+    total: u64,
+    on_progress: &mut impl FnMut(u64, u64),
+) -> Result<(), String> {
+    let mut file = std::fs::File::create(part).map_err(|e| e.to_string())?;
     let mut buffer = [0u8; 64 * 1024];
+    let mut downloaded = 0u64;
     loop {
-        let read = reader.read(&mut buffer).map_err(|e| {
-            let _ = std::fs::remove_file(dest);
-            e.to_string()
-        })?;
+        let read = reader.read(&mut buffer).map_err(|e| e.to_string())?;
         if read == 0 {
             break;
         }
-        file.write_all(&buffer[..read]).map_err(|e| {
-            let _ = std::fs::remove_file(dest);
-            e.to_string()
-        })?;
+        downloaded = downloaded.saturating_add(read as u64);
+        if downloaded > MAX_INSTALLER_BYTES {
+            return Err(format!("Update is larger than expected (>{MAX_INSTALLER_BYTES} bytes)."));
+        }
+        file.write_all(&buffer[..read]).map_err(|e| e.to_string())?;
+        on_progress(downloaded, total);
     }
     file.flush().map_err(|e| e.to_string())?;
     Ok(())
@@ -203,14 +243,15 @@ pub fn installer_target(version: &str) -> PathBuf {
     std::env::temp_dir().join(format!("Lilt-{safe}-x64-setup.exe"))
 }
 
-/// Launches the per-user installer silently without requesting unnecessary elevation.
+/// Launches the per-user installer silently without requesting unnecessary elevation,
+/// and instructs it to restart Lilt once installation finishes.
 pub fn run_installer(path: &Path) -> Result<(), String> {
     use windows::Win32::UI::Shell::ShellExecuteW;
     use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
     use windows::core::{HSTRING, PCWSTR, w};
     let target = HSTRING::from(path.as_os_str());
-    // `/S` is NSIS's silent-install switch.
-    let args = HSTRING::from("/S");
+    // `/S` is NSIS's silent-install switch; `/RESTART` relaunches Lilt in `.onInstSuccess`.
+    let args = HSTRING::from("/S /RESTART");
     let result =
         unsafe { ShellExecuteW(None, w!("open"), &target, PCWSTR(args.as_ptr()), PCWSTR::null(), SW_SHOWNORMAL) };
     if result.0 as isize > 32 { Ok(()) } else { Err(format!("ShellExecuteW returned {}", result.0 as isize)) }
@@ -396,5 +437,36 @@ mod tests {
         let tmp = std::env::temp_dir().join("lilt-update-test.bin");
         let err = download("https://evil.example.com/setup.exe", &tmp).unwrap_err();
         assert!(err.contains("unexpected host"));
+    }
+
+    #[test]
+    fn progress_percent_handles_zero_partial_and_overflow() {
+        assert_eq!(progress_percent(0, 0), None);
+        assert_eq!(progress_percent(500, 0), None);
+        assert_eq!(progress_percent(0, 1000), Some(0));
+        assert_eq!(progress_percent(250, 1000), Some(25));
+        assert_eq!(progress_percent(1500, 1000), Some(100));
+    }
+
+    #[test]
+    fn stream_to_file_reports_byte_progress_and_writes_full_payload() {
+        let dir = std::env::temp_dir().join(format!("lilt-stream-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let part = dir.join("setup.exe.part");
+
+        let payload = vec![0xABu8; 150_000];
+        let mut cursor = std::io::Cursor::new(&payload);
+        let mut updates = Vec::new();
+        stream_to_file(&part, &mut cursor, payload.len() as u64, &mut |done, total| {
+            updates.push((done, total));
+        })
+        .unwrap();
+
+        assert!(updates.len() >= 3);
+        assert_eq!(updates.last().copied(), Some((payload.len() as u64, payload.len() as u64)));
+        assert_eq!(std::fs::read(&part).unwrap(), payload);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

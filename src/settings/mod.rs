@@ -46,11 +46,19 @@ pub struct Clock {
     pub cycle_enabled: bool,
     pub clock_seconds: u32,
     pub item_seconds: u32,
+    pub weather_fahrenheit: bool,
 }
 
 impl Default for Clock {
     fn default() -> Self {
-        Self { time_format: 0, date_format: 0, cycle_enabled: true, clock_seconds: 7, item_seconds: 5 }
+        Self {
+            time_format: 0,
+            date_format: 0,
+            cycle_enabled: true,
+            clock_seconds: 7,
+            item_seconds: 5,
+            weather_fahrenheit: false,
+        }
     }
 }
 
