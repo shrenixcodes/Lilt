@@ -253,7 +253,7 @@ To uninstall: **Settings → Apps → Installed apps → Lilt**.
 
 ### Automatic updates
 
-Lilt checks for a newer stable release on each startup. When one is available, it downloads the installer in the background, verifies its SHA-256 checksum and runs it silently. The updated version is used the next time Lilt starts.
+Lilt checks for a newer stable release on each startup. When one is available, it downloads the installer in the background, verifies its SHA-256 checksum, and offers a **Restart to update** button in the expanded island and Settings so it never interrupts you unexpectedly.
 
 ### System requirements
 

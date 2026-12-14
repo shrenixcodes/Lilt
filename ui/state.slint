@@ -67,6 +67,11 @@ export global AppState {
     in-out property <bool> auto-hide: false;
     in property <bool> update-checking;
     in property <bool> update-available;
+    in property <bool> update-downloading;
+    in property <int> update-progress: -1;
+    in property <bool> update-ready;
+    in property <string> update-version;
+    in property <bool> update-banner-dismissed;
     in property <string> update-message: "Check for updates";
     // Steps of the "now playing" bars, advanced by the application about 14 times a
     // second while music plays and the compact island is on screen.
@@ -306,8 +311,11 @@ export global ControlsActions {
 export global AppActions {
     callback check-for-updates();
     callback open-update();
-    /// Downloads and runs the latest installer.
+    /// Downloads and verifies the latest installer.
     callback install-update();
+    /// Launches the verified installer and quits Lilt so it restarts on the new version.
+    callback restart-to-update();
+    callback dismiss-update-banner();
     callback start-drag();
     callback idle-changed(bool);
     callback toggle-expanded();

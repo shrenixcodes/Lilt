@@ -76,12 +76,14 @@ export component Island inherits Window {
     out property <length> window-height: root.height;
 
     property <bool> tiles: AppState.show-calendar || AppState.show-system || AppState.show-actions;
+    property <bool> show-update-banner: AppState.update-ready && !AppState.update-banner-dismissed;
     // Height of the dashboard for the enabled widgets; detail pages need at least 214 px.
     out property <length> dashboard-height: Theme.padding * 2
         + (AppState.show-media ? 100px : 0)
         + (AppState.show-media && root.tiles ? 10px : 0)
         + (root.tiles ? 108px : 0)
-        + (!AppState.show-media && !root.tiles ? 64px : 0);
+        + (!AppState.show-media && !root.tiles ? 64px : 0)
+        + (root.show-update-banner ? 46px : 0);
     property <length> panel-height: max(AppState.page == Page.sound ? 460px : 250px, root.dashboard-height);
     // Quick-control pop-ups need room for a short list.
     out property <length> expanded-height: AppState.page == Page.dashboard ? root.dashboard-height
