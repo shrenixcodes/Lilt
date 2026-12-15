@@ -1,11 +1,92 @@
 import { Theme } from "theme.slint";
 import { Page } from "types.slint";
 import { AppState, AppActions, ControlsState } from "state.slint";
+import { Icon, Icons } from "components/icon.slint";
+import { IconButton } from "components/controls.slint";
 import { MediaPlayer } from "media-player.slint";
 import { SystemTile, SystemPage } from "system-monitor.slint";
 import { CalendarTile, CalendarPage } from "calendar.slint";
 import { QuickActions } from "quick-actions.slint";
 import { SoundPanel, BrightnessPanel, BluetoothPanel, WifiPanel } from "quick-panels.slint";
+
+component UpdateBanner inherits Rectangle {
+    in property <string> version;
+    callback restart();
+    callback dismiss();
+
+    height: 36px;
+    border-radius: Theme.control-radius + 2px;
+    background: Theme.tile;
+    border-width: 1px;
+    border-color: Theme.border;
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 6px;
+        spacing: 8px;
+
+        VerticalLayout {
+            alignment: center;
+            Icon {
+                data: Icons.refresh;
+                size: 13px;
+                color: Theme.accent;
+            }
+        }
+
+        Text {
+            horizontal-stretch: 1;
+            vertical-alignment: center;
+            text: root.version != "" ? "Update " + root.version + " ready" : "Update ready";
+            color: Theme.text;
+            font-size: Theme.font-sm;
+            font-weight: 500;
+            overflow: elide;
+        }
+
+        VerticalLayout {
+            alignment: center;
+
+            Rectangle {
+                height: 24px;
+                width: restart-label.preferred-width + 18px;
+                border-radius: Theme.control-radius - 2px;
+                background: restart-touch.pressed ? Theme.accent.mix(#000000, 0.85)
+                    : restart-touch.has-hover ? Theme.accent.mix(#ffffff, 0.85)
+                    : Theme.accent;
+                animate background { duration: Theme.hover-duration; }
+                accessible-role: button;
+                accessible-label: "Restart to update";
+
+                restart-label := Text {
+                    text: "Restart to update";
+                    color: Theme.text-on-light;
+                    font-size: Theme.font-xs;
+                    font-weight: 600;
+                }
+
+                restart-touch := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.restart(); }
+                }
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+
+            IconButton {
+                width: 24px;
+                height: 24px;
+                icon: Icons.close;
+                icon-size: 12px;
+                tint: Theme.text-tertiary;
+                tooltip: "Dismiss";
+                clicked => { root.dismiss(); }
+            }
+        }
+    }
+}
 
 // Content of the expanded island.
 export component ExpandedView inherits Rectangle {
@@ -85,6 +166,12 @@ export component ExpandedView inherits Rectangle {
                 color: Theme.text-secondary;
                 font-size: Theme.font-sm;
             }
+        }
+
+        if AppState.update-ready && !AppState.update-banner-dismissed: UpdateBanner {
+            version: AppState.update-version;
+            restart => { AppActions.restart-to-update(); }
+            dismiss => { AppActions.dismiss-update-banner(); }
         }
 
     }

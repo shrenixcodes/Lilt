@@ -164,6 +164,9 @@ impl SettingsApp {
         self.window.set_clipboard_usage(host.clipboard_usage.as_str().into());
         self.window.set_update_checking(host.update_checking);
         self.window.set_update_available(host.update_available);
+        self.window.set_update_downloading(host.update_downloading);
+        self.window.set_update_progress(host.update_progress);
+        self.window.set_update_ready(host.update_ready);
         self.window.set_update_message(host.update_message.as_str().into());
         if !self.window.get_recording_shortcut() {
             self.window.set_shortcut_message(host.shortcut_messages[0].clone().unwrap_or_default().into());
@@ -623,6 +626,7 @@ impl SettingsApp {
         });
         w.on_check_for_updates(|| send_to_main(&ToMain::CheckUpdates));
         w.on_install_update(|| send_to_main(&ToMain::InstallUpdate));
+        w.on_restart_to_update(|| send_to_main(&ToMain::RestartToUpdate));
         w.on_open_update(|| send_to_main(&ToMain::OpenUpdate));
 
         w.window().on_close_requested(move || {

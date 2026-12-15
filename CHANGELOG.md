@@ -10,6 +10,8 @@ All notable changes to Lilt are documented here. The format follows
 
 - Glass and tile borders cost less to draw: the inside of each surface no longer goes through the outline calculation, and the glass blend avoids a library call per colour channel. A full redraw of Liquid Glass at 100 % transparency takes about half as long, with identical pixels.
 - CPU and memory meters move only when the shown percentage changes, so small readings no longer start a redraw animation.
+- Added a `°C / °F` temperature unit option in **Clock & weather** settings, and kept the last weather reading visible across transient refresh failures until it expires after two hours instead of clearing it before each fetch.
+- Streamed update download progress (`%`) into **Settings → About** and replaced unprompted update restarts with a **Restart to update** banner in the expanded island and button in Settings.
 
 ## [0.6.3] - 2026-12-07
 

@@ -21,6 +21,7 @@ export struct SettingsData {
     idle-cycle: bool,
     clock-seconds: int,
     item-seconds: int,
+    weather-fahrenheit: bool,
     weather-location-name: string,
     weather-selected: bool,
     weather-latitude: float,
@@ -523,6 +524,9 @@ export component SettingsWindow inherits Window {
     in property <string> data-folder;
     in property <bool> update-checking;
     in property <bool> update-available;
+    in property <bool> update-downloading;
+    in property <int> update-progress: -1;
+    in property <bool> update-ready;
     in property <string> update-message;
     in property <bool> recording-shortcut;
     // Which shortcut is being recorded: 0 = expand the island, 1 = open the clipboard shelf.
@@ -573,6 +577,7 @@ export component SettingsWindow inherits Window {
     callback open-data-folder();
     callback check-for-updates();
     callback install-update();
+    callback restart-to-update();
     callback open-update();
     callback reset-position();
     // Restores the defaults of the Appearance & position page only.
@@ -726,6 +731,18 @@ export component SettingsWindow inherits Window {
                         maximum: 60;
                         unit: " s";
                         edited(v) => { root.data.item-seconds = v; root.edited(); }
+                    }
+                    Row {
+                        label: "Temperature unit";
+                        ComboBox {
+                            width: 180px;
+                            model: ["Celsius (°C)", "Fahrenheit (°F)"];
+                            current-index: root.data.weather-fahrenheit ? 1 : 0;
+                            selected => {
+                                root.data.weather-fahrenheit = self.current-index == 1;
+                                root.edited();
+                            }
+                        }
                     }
                     Text {
                         text: root.data.weather-selected ? "Weather location: " + (root.data.weather-location-name == "" ? "Previously selected location" : root.data.weather-location-name) : "No weather location selected.";
@@ -1457,14 +1474,36 @@ export component SettingsWindow inherits Window {
                             enabled: !root.update-checking;
                             clicked => { root.check-for-updates(); }
                         }
-                        if root.update-available : Button {
-                            text: "Install update";
-                            enabled: !root.update-checking;
+                        if root.update-available && !root.update-ready : Button {
+                            text: root.update-downloading
+                                ? (root.update-progress >= 0 ? root.update-progress + "%" : "Downloading…")
+                                : "Download update";
+                            enabled: !root.update-checking && !root.update-downloading;
                             clicked => { root.install-update(); }
+                        }
+                        if root.update-ready : Button {
+                            text: "Restart to update";
+                            primary: true;
+                            clicked => { root.restart-to-update(); }
                         }
                         if root.update-available : Button {
                             text: "Open GitHub";
                             clicked => { root.open-update(); }
+                        }
+                    }
+                    if root.update-downloading : Rectangle {
+                        height: 6px;
+                        border-radius: 3px;
+                        background: Theme.card-border;
+
+                        Rectangle {
+                            x: 0;
+                            width: root.update-progress >= 0
+                                ? parent.width * clamp(root.update-progress / 100, 0, 1)
+                                : parent.width * 0.3;
+                            border-radius: 3px;
+                            background: Theme.window-text;
+                            animate width { duration: Theme.hover-duration; easing: ease-out; }
                         }
                     }
                     Row {

@@ -120,6 +120,7 @@ pub struct App {
     /// Liquid Glass's backdrop sampling.
     glass: glass::GlassSampler,
     update_checking: Cell<bool>,
+    update_downloading: Cell<bool>,
     update_timer: slint::Timer,
 }
 
@@ -241,6 +242,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
         launcher: launcher::LauncherController::new(),
         glass: glass::GlassSampler::default(),
         update_checking: Cell::new(false),
+        update_downloading: Cell::new(false),
         update_timer: slint::Timer::default(),
     });
     CURRENT.with(|c| *c.borrow_mut() = Rc::downgrade(&app));

@@ -84,7 +84,7 @@ impl App {
         let settings = app.settings.borrow().clone();
         App::refresh_clock(app);
         App::restart_idle_cycle(app);
-        App::update_weather_location(app);
+        App::update_weather(app);
         let state = app.island.global::<AppState>();
         state.set_compact_width(settings.appearance.compact_width as f32);
         state.set_expanded_width(settings.appearance.expanded_width as f32);
@@ -268,6 +268,10 @@ impl App {
             clipboard_usage: self.clipboard_usage.borrow().clone(),
             update_checking: state.get_update_checking(),
             update_available: state.get_update_available(),
+            update_downloading: state.get_update_downloading(),
+            update_progress: state.get_update_progress(),
+            update_ready: state.get_update_ready(),
+            update_version: state.get_update_version().to_string(),
             update_message: state.get_update_message().to_string(),
             shortcut_messages: self.shortcut_problem.borrow().clone(),
             appearance_note: note,
@@ -320,6 +324,9 @@ impl App {
             }
             ToMain::InstallUpdate => {
                 App::install_update(app);
+            }
+            ToMain::RestartToUpdate => {
+                App::restart_to_update(app);
             }
             ToMain::OpenUpdate => {
                 App::open_update(app);

@@ -87,6 +87,7 @@ pub fn to_data(s: &Settings, monitors: &[placement::Monitor], launch_at_startup:
         idle_cycle: s.clock.cycle_enabled,
         clock_seconds: s.clock.clock_seconds as i32,
         item_seconds: s.clock.item_seconds as i32,
+        weather_fahrenheit: s.clock.weather_fahrenheit,
         weather_location_name: s.weather_location_name.as_str().into(),
         weather_selected: s.weather_location.is_some(),
         weather_latitude: s.weather_location.map_or(0.0, |p| p.latitude as f32),
@@ -142,6 +143,7 @@ pub fn from_data(d: &SettingsData, monitors: &[placement::Monitor], previous: &S
     s.clock.cycle_enabled = d.idle_cycle;
     s.clock.clock_seconds = d.clock_seconds.clamp(3, 60) as u32;
     s.clock.item_seconds = d.item_seconds.clamp(3, 60) as u32;
+    s.clock.weather_fahrenheit = d.weather_fahrenheit;
     s.appearance.theme = match d.appearance {
         1 => AppearanceMode::SmokedGlass,
         2 => AppearanceMode::LiquidGlass,
@@ -212,6 +214,7 @@ mod tests {
         }];
         let mut s = Settings::default();
         s.position.monitor = Some(r"\\.\DISPLAY2".into());
+        s.clock.weather_fahrenheit = true;
         s.general.auto_hide = true;
         s.ambient.intensity = 35;
         s.appearance.motion = MotionPreference::Reduced;

@@ -2433,3 +2433,56 @@ fn reused_buffer_partial_repaints_never_accumulate_tile_or_island_borders() {
         }
     }
 }
+
+#[test]
+fn expanded_update_banner_grows_dashboard_and_dismisses() {
+    let h = Harness::new(1.0);
+    h.state().set_expanded(true);
+    h.state().set_media(playing("Self Aware"));
+    h.settle();
+    let baseline_height = h.island.get_window_height();
+
+    h.state().set_update_ready(true);
+    h.state().set_update_version("0.6.4".into());
+    h.settle();
+    let with_banner_height = h.island.get_window_height();
+    assert!(with_banner_height > baseline_height, "banner should expand dashboard height");
+    save(&h.render(), "expanded-update-banner");
+
+    h.state().set_update_banner_dismissed(true);
+    h.settle();
+    assert_eq!(h.island.get_window_height(), baseline_height, "dismissing banner should restore dashboard height");
+}
+
+#[test]
+fn settings_about_renders_update_progress_and_restart_state() {
+    let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+    let clock = Rc::new(Cell::new(Duration::ZERO));
+    slint::platform::set_platform(Box::new(TestPlatform { window: window.clone(), clock: clock.clone() }))
+        .expect("one platform per test thread");
+    crate::fonts::register();
+    let settings = SettingsWindow::new().expect("create settings window");
+    settings.set_version("0.6.3".into());
+    settings.set_data_folder("%APPDATA%/Lilt".into());
+    settings.set_data(settings_data());
+    settings.set_section(10);
+    settings.show().expect("show settings");
+
+    let idle = render_settings(&window, &clock);
+
+    settings.set_update_available(true);
+    settings.set_update_downloading(true);
+    settings.set_update_progress(42);
+    settings.set_update_message("Downloading 0.6.4… 42%".into());
+    let downloading = render_settings(&window, &clock);
+    save(&downloading, "settings-about-downloading");
+    assert_ne!(idle, downloading);
+
+    settings.set_update_downloading(false);
+    settings.set_update_ready(true);
+    settings.set_update_progress(100);
+    settings.set_update_message("Update 0.6.4 ready — restart to install".into());
+    let ready = render_settings(&window, &clock);
+    save(&ready, "settings-about-ready");
+    assert_ne!(downloading, ready);
+}

@@ -59,7 +59,13 @@ pub fn parse_places(json: &serde_json::Value) -> Option<Vec<Place>> {
     )
 }
 
-pub fn fetch_weather(location: WeatherLocation) -> Option<String> {
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Reading {
+    pub celsius: f64,
+    pub description: &'static str,
+}
+
+pub fn fetch_weather(location: WeatherLocation) -> Option<Reading> {
     let url = format!(
         "https://api.open-meteo.com/v1/forecast?latitude={}&longitude={}&current=temperature_2m,weather_code",
         location.latitude, location.longitude
@@ -67,13 +73,13 @@ pub fn fetch_weather(location: WeatherLocation) -> Option<String> {
     let response = ureq::AgentBuilder::new().timeout(Duration::from_secs(12)).build().get(&url).call().ok()?;
     let mut bytes = Vec::new();
     response.into_reader().take(256 * 1024).read_to_end(&mut bytes).ok()?;
-    weather_text(&serde_json::from_slice::<serde_json::Value>(&bytes).ok()?)
+    parse_weather(&serde_json::from_slice::<serde_json::Value>(&bytes).ok()?)
 }
 
-pub fn weather_text(json: &serde_json::Value) -> Option<String> {
+pub fn parse_weather(json: &serde_json::Value) -> Option<Reading> {
     let current = json.get("current")?;
-    let temperature = current.get("temperature_2m")?.as_f64()?;
-    if !temperature.is_finite() || !(-100.0..=65.0).contains(&temperature) {
+    let celsius = current.get("temperature_2m")?.as_f64()?;
+    if !celsius.is_finite() || !(-100.0..=65.0).contains(&celsius) {
         return None;
     }
     let description = match current.get("weather_code")?.as_u64()? {
@@ -90,7 +96,18 @@ pub fn weather_text(json: &serde_json::Value) -> Option<String> {
         95 | 96 | 99 => "Thunderstorm",
         _ => return None,
     };
-    Some(format!("{temperature:.0}\u{00b0}C \u{00b7} {description}"))
+    Some(Reading { celsius, description })
+}
+
+pub fn format_reading(reading: Reading, fahrenheit: bool) -> String {
+    let (raw, unit) = if fahrenheit { (reading.celsius * 9.0 / 5.0 + 32.0, 'F') } else { (reading.celsius, 'C') };
+    let rounded = raw.round();
+    let display = if rounded == 0.0 { 0.0 } else { rounded };
+    format!("{display:.0}\u{00b0}{unit} \u{00b7} {}", reading.description)
+}
+
+pub fn weather_text(json: &serde_json::Value, fahrenheit: bool) -> Option<String> {
+    parse_weather(json).map(|reading| format_reading(reading, fahrenheit))
 }
 
 #[cfg(test)]
@@ -113,13 +130,20 @@ mod tests {
     }
 
     #[test]
-    fn formats_current_weather_and_rejects_missing_or_invalid_readings() {
-        assert_eq!(
-            weather_text(&json!({"current":{"temperature_2m":24.2,"weather_code":0}})),
-            Some("24\u{00b0}C \u{00b7} Clear".into())
-        );
-        assert_eq!(weather_text(&json!({"current":{}})), None);
-        assert_eq!(weather_text(&json!({"current":{"temperature_2m":999,"weather_code":0}})), None);
-        assert_eq!(weather_text(&json!({"current":{"temperature_2m":24,"weather_code":999}})), None);
+    fn formats_current_weather_in_celsius_and_fahrenheit_and_rejects_invalid() {
+        let sample = json!({"current":{"temperature_2m":24.2,"weather_code":0}});
+        assert_eq!(weather_text(&sample, false), Some("24\u{00b0}C \u{00b7} Clear".into()));
+        assert_eq!(weather_text(&sample, true), Some("76\u{00b0}F \u{00b7} Clear".into()));
+
+        let freezing = json!({"current":{"temperature_2m":0.0,"weather_code":71}});
+        assert_eq!(weather_text(&freezing, false), Some("0\u{00b0}C \u{00b7} Snow".into()));
+        assert_eq!(weather_text(&freezing, true), Some("32\u{00b0}F \u{00b7} Snow".into()));
+
+        let near_zero = json!({"current":{"temperature_2m":-0.2,"weather_code":3}});
+        assert_eq!(weather_text(&near_zero, false), Some("0\u{00b0}C \u{00b7} Overcast".into()));
+
+        assert_eq!(weather_text(&json!({"current":{}}), false), None);
+        assert_eq!(weather_text(&json!({"current":{"temperature_2m":999,"weather_code":0}}), false), None);
+        assert_eq!(weather_text(&json!({"current":{"temperature_2m":24,"weather_code":999}}), false), None);
     }
 }
